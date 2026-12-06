@@ -11,11 +11,26 @@ provider:
   timeout_s: 600
   chat_extra:                            # extra fields sent on every chat request (provider-specific)
     reasoning_effort: "none"             # LM Studio: turns off Gemma thinking (R5). Remove if a server rejects it.
+  # Selected by CFPB_PROVIDER_NAME (cfpb_hyde/config.py); env vars CFPB_PROVIDER_URL / CFPB_GENERATOR /
+  # CFPB_EMBEDDER / CFPB_JUDGE override a preset. Docker uses `ollama` (docs/DEPLOY.md).
+  presets:
+    ollama:
+      base_url: http://ollama:11434/v1   # compose service name
+      chat_extra:
+        reasoning_effort: "none"         # Ollama: gemma4 thinks by default; "none" turns it off (D-entry DP2)
+      models:
+        generator: gemma4:e2b
+        embedder: nomic-embed-v1.5-q4    # LM Studio's Q4_K_M GGUF imported with `ollama create` (DP1)
+        judge: gemma4:e2b
 
 models:                                  # ids as the provider lists them at GET /models
   generator: google/gemma-4-e4b          # M1
   embedder: text-embedding-nomic-embed-text-v1.5  # M3
   judge: google/gemma-4-26b-a4b          # M2
+  # Embedder ids that serve the same weights as the index (accepted by the index/embedder mismatch check).
+  # Only add an id after a parity/noise test (DECISIONS DP1).
+  embedder_aliases:
+    text-embedding-nomic-embed-text-v1.5: [nomic-embed-v1.5-q4]
 
 embedding:
   dim: 768                               # N1, N4 (user: keep 768)
@@ -69,3 +84,11 @@ paths:
   embed_work: artifacts/embed_work
   hyde_logs: hyde_logs
   admin_db: admin/relevance.sqlite      # TUI search log + human/LLM relevance ratings
+
+deploy:                                  # prebuilt sample indexes (main.py bootstrap --fetch; docs/DEPLOY.md)
+  asset_url: https://github.com/carwilki/CS410_Project/releases/download/v1.0/cfpb_sample200k.tar.gz
+  asset_sha256_url: https://github.com/carwilki/CS410_Project/releases/download/v1.0/cfpb_sample200k.tar.gz.sha256
+  sample_seed: 410                       # main.py bootstrap --sample N: narratives drawn with this seed
+  # Embedder GGUF the `models` compose service imports into Ollama (identical to LM Studio's bundled file, DP1)
+  embedder_gguf_url: https://huggingface.co/nomic-ai/nomic-embed-text-v1.5-GGUF/resolve/main/nomic-embed-text-v1.5.Q4_K_M.gguf
+  embedder_gguf_sha256: d4e388894e09cf3816e8b0896d81d265b55e7a9fff9ab03fe8bf4ef5e11295ac

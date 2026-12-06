@@ -1,0 +1,21 @@
+{"qid": "q01", "sampling_overlap": 0.3, "backend_overlap": 0.7, "backend_vec_cos": 0.9976003170013428, "per_text_cos_min": 0.9942291378974915}
+{"qid": "q02", "sampling_overlap": 0.6, "backend_overlap": 0.8, "backend_vec_cos": 0.9973716735839844, "per_text_cos_min": 0.9954385161399841}
+{"qid": "q03", "sampling_overlap": 0.5, "backend_overlap": 1.0, "backend_vec_cos": 0.9976840019226074, "per_text_cos_min": 0.9952477216720581}
+{"qid": "q04", "sampling_overlap": 0.6, "backend_overlap": 1.0, "backend_vec_cos": 0.9977893233299255, "per_text_cos_min": 0.9938850402832031}
+{"qid": "q05", "sampling_overlap": 0.2, "backend_overlap": 0.9, "backend_vec_cos": 0.9979501366615295, "per_text_cos_min": 0.9957796335220337}
+{"qid": "q06", "sampling_overlap": 0.7, "backend_overlap": 1.0, "backend_vec_cos": 0.9978518486022949, "per_text_cos_min": 0.9953579306602478}
+{"qid": "q07", "sampling_overlap": 0.9, "backend_overlap": 0.9, "backend_vec_cos": 0.9977564811706543, "per_text_cos_min": 0.993395984172821}
+{"qid": "q08", "sampling_overlap": 0.7, "backend_overlap": 0.9, "backend_vec_cos": 0.9979473948478699, "per_text_cos_min": 0.9956765174865723}
+{"qid": "q09", "sampling_overlap": 0.9, "backend_overlap": 1.0, "backend_vec_cos": 0.9974545836448669, "per_text_cos_min": 0.9949998259544373}
+{"qid": "q10", "sampling_overlap": 0.9, "backend_overlap": 0.9, "backend_vec_cos": 0.9973821043968201, "per_text_cos_min": 0.9918481111526489}
+{
+ "mean_sampling_overlap_a": 0.6300000000000001,
+ "mean_backend_overlap_b": 0.9099999999999999,
+ "accept": true,
+ "generator": "google/gemma-4-e4b",
+ "temperature": 0.7,
+ "n_docs": 5,
+ "mode": "dense (hyde) top-10, 200k sample IndexFlatIP"
+}
+
+[exited with code 0]

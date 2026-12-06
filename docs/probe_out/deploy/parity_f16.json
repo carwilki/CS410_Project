@@ -1,0 +1,56 @@
+{
+ "n_docs": 50,
+ "ollama_norm_minmax": [
+  0.999999463558197,
+  1.0000003576278687
+ ],
+ "cos_ollama_vs_lmstudio": {
+  "mean": 0.9382961392402649,
+  "min": 0.9184237122535706
+ },
+ "cos_ollama_vs_stored_index": {
+  "mean": 0.9382961392402649,
+  "min": 0.918423593044281
+ },
+ "cos_lmstudio_vs_stored_index": {
+  "mean": 1.0,
+  "min": 1.0
+ },
+ "docs_over_2048_tokens": 0,
+ "min_cos_doc_tokens": 241,
+ "max_tokens_in_sample": 945,
+ "ollama_embed_s_50docs": 7.58,
+ "queries": [
+  {
+   "same_ids_ordered": false,
+   "same_id_set": false,
+   "score_lists_close": false,
+   "q_cos": 0.9443798065185547
+  },
+  {
+   "same_ids_ordered": false,
+   "same_id_set": false,
+   "score_lists_close": false,
+   "q_cos": 0.9421191215515137
+  },
+  {
+   "same_ids_ordered": false,
+   "same_id_set": false,
+   "score_lists_close": false,
+   "q_cos": 0.9466832876205444
+  },
+  {
+   "same_ids_ordered": false,
+   "same_id_set": false,
+   "score_lists_close": false,
+   "q_cos": 0.950137197971344
+  },
+  {
+   "same_ids_ordered": false,
+   "same_id_set": false,
+   "score_lists_close": false,
+   "q_cos": 0.9468657970428467
+  }
+ ],
+ "doc_set": "first 4096 corpus docs (chunk_00000)"
+}
