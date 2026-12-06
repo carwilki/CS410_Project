@@ -36,6 +36,9 @@ services:
       - cfpb_ollama_models:/root/.ollama
     environment:
       OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-5}   # HyDE sends 5 generation requests at once
+      # per-request context; HyDE needs ~100 prompt + 512 output tokens. The 4096 default x 5 slots
+      # got the runner OOM-killed next to one TUI tab in a 7.7 GiB Docker VM (DECISIONS DP7)
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-2048}
       OLLAMA_KEEP_ALIVE: 30m
     healthcheck:
       test: ["CMD", "ollama", "list"]
