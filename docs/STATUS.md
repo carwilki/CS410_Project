@@ -42,8 +42,8 @@ The user reinstated the batch evaluation, which replaces the 2026-11-15 cancella
 1. ✅ *(done 2026-11-22)* **Pool runs:** run the 30 queries in `queries/queries.tsv` in bm25, hyde and hybrid modes and pool the top results (`scripts/run_pool.py`).
 2. ✅ *(done 2026-11-23)* **Human grading:** grade a sample of pooled results by hand on the 0–3 scale (`scripts/human_sample.py`, TUI `:rate`). There are 0 human grades so far.
 3. **LLM judge + agreement:** judge the pool with `google/gemma-4-26b-a4b` (`scripts/judge.py`) and compute Cohen's kappa against the human grades (`scripts/kappa.py`).
-4. **Metrics:** nDCG@10 and P@10 per mode, plus significance tests (`scripts/metrics.py`, `cfpb_hyde/eval/stats.py`).
-5. **Fusion tuning:** choose the fusion alpha from the evaluation results.
+4. ✅ *(done 2026-12-06)* **Metrics:** nDCG@10 and P@10 per mode, plus significance tests (`scripts/metrics.py`, `cfpb_hyde/eval/stats.py`).
+5. ✅ *(done 2026-12-06)* **Fusion tuning:** choose the fusion alpha from the evaluation results.
 6. *(Optional)* Test a model provider other than LM Studio.
 7. **Deliverables:** the final report and the demo video.
 
@@ -104,3 +104,18 @@ Proposed reorder (replaces "Remaining work plan" only if the user adopts it):
 5. Record the tutorial video.
 6. TextData: repo and video links, then `#report`.
 Docker/compose (assessed 2026-11-23) is optional; demo mode gives most of the benefit.
+
+### Task 4/5 result (2026-12-06)
+Full write-up: `eval/RESULTS.md`. Decisions: DECISIONS V12–V15, F3.
+- **Pool gap found and fixed:** trec_eval breaks score ties by docno (descending), not by rank. In q01, all 100 hyde/hybrid hits are copies of one narrative with the same score, so 15 unjudged copies counted in the top 10 as non-relevant. They were judged (all grade 3). v8 hyde nDCG@10 went from 0.914 to 0.943. Originals backed up read-only (`eval/qrels.v8-pool-original.txt`, `eval/judge_structured/qrels.pool-original.txt`). No top-10 pair is unjudged now.
+- **v8 qrels (headline), nDCG@10 / P@10:** bm25 0.871 / 0.960, hyde 0.943 / 0.977, hybrid (α 0.1) 0.941 / 0.973.
+  - hyde and hybrid beat bm25 on nDCG@10 (paired t p 0.001 / 0.002). No difference on P@10, which is at ceiling.
+  - The structured qrels show no significant difference (hyde − bm25 nDCG@10 −0.026, p 0.29).
+- **Human P@20 (judge-free):** reproduced exactly: bm25 0.51 [0.37, 0.65], hyde 0.89 [0.81, 0.98], hybrid 0.89 [0.81, 0.98].
+- **Alpha:**
+  - Candidates were rebuilt at k0 1000 from the logged HyDE docs; scores match the saved runs to 6 decimals for 30/30 queries.
+  - 61 new v8 judgments.
+  - nDCG@10 is flat for α ≤ 0.7 (0.941–0.946) and drops for α ≥ 1.
+  - 5-fold CV gives 0.937, which does not beat hyde-only (0.943, p 0.25) but beats bm25 (p 0.001).
+  - `fusion_alpha` set to **0.5** (the median of the fold choices).
+- **Tests:** 46 pass (13 new in `tests/test_tune_alpha.py`).

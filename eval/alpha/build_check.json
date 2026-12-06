@@ -1,0 +1,39 @@
+{
+ "alpha_used_for_hybrid_check": 0.1,
+ "hyde": {
+  "n": 30,
+  "scores_equal": 30,
+  "docids_above_last_tie_equal": 30,
+  "same_docid_set": 25,
+  "different_docid_set": [
+   "q01",
+   "q04",
+   "q07",
+   "q15",
+   "q16"
+  ]
+ },
+ "bm25": {
+  "n": 30,
+  "scores_equal": 30,
+  "docids_above_last_tie_equal": 30,
+  "same_docid_set": 30,
+  "different_docid_set": []
+ },
+ "hybrid": {
+  "n": 30,
+  "scores_equal": 30,
+  "docids_above_last_tie_equal": 30,
+  "same_docid_set": 22,
+  "different_docid_set": [
+   "q01",
+   "q03",
+   "q04",
+   "q06",
+   "q07",
+   "q12",
+   "q15",
+   "q16"
+  ]
+ }
+}
