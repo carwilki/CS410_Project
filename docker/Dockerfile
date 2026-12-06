@@ -27,6 +27,7 @@ RUN useradd --create-home --uid 1000 app \
 USER app
 ENV PATH=/app/.venv/bin:$PATH \
     CFPB_DATA_ROOT=/data \
+    JAVA_TOOL_OPTIONS=-Xmx512m \
     PYTHONUNBUFFERED=1
 EXPOSE 8000
 ENTRYPOINT ["/app/docker/entrypoint.sh"]

@@ -2,8 +2,13 @@
 (DECISIONS P4/P5; user decision: call Pyserini, don't copy it)."""
 from dataclasses import dataclass, field
 
+import os
+
+import faiss
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from pyserini.search.faiss import FaissSearcher
 from pyserini.search.hybrid import HybridSearcher
 from pyserini.search.lucene import LuceneSearcher
@@ -30,6 +35,16 @@ class Result:
     extra: dict = field(default_factory=dict)
 
 
+class MmapFaissSearcher(FaissSearcher):
+    """FaissSearcher whose flat index is memory-mapped instead of copied into the process: the vectors
+    become shared, reclaimable page cache (200k sample: 586 MiB less anonymous memory per TUI process).
+    Same index, same scores."""
+
+    def load_index(self, index_dir: str):
+        index = faiss.read_index(os.path.join(index_dir, "index"), faiss.IO_FLAG_MMAP_IFC)
+        return index, self.load_docids(os.path.join(index_dir, "docid"))
+
+
 class Retriever:
     def __init__(self, cfg=None):
         self.cfg = cfg or load()
@@ -37,13 +52,18 @@ class Retriever:
         self.bm25 = LuceneSearcher(str(path(self.cfg.paths.bm25_index)))
         self.bm25.set_bm25(R.bm25_k1, R.bm25_b)
         # query_encoder unused: we always pass a precomputed vector (DECISIONS P1/P2)
-        self.dense = FaissSearcher(str(path(self.cfg.paths.faiss_index)), query_encoder=object())
+        self.dense = MmapFaissSearcher(str(path(self.cfg.paths.faiss_index)), query_encoder=object())
         self._meta = None
 
     @property
     def meta(self) -> pd.DataFrame:
         if self._meta is None:
-            self._meta = pd.read_parquet(path(self.cfg.paths.corpus_parquet)).set_index("id")
+            # self_destruct + release_unused: return Arrow's decode buffers to the OS (otherwise the
+            # process keeps ~500 MiB of them on the 200k sample)
+            table = pq.read_table(path(self.cfg.paths.corpus_parquet))
+            self._meta = table.to_pandas(self_destruct=True, split_blocks=True).set_index("id")
+            del table
+            pa.default_memory_pool().release_unused()
         return self._meta
 
     def warm(self, on_stage: Stage = None) -> None:

@@ -8,6 +8,7 @@ New: search commands (`:open N`, `:hyde`, `:mode M`, `:k N`) and admin relevance
 Every search and rating is stored in the admin SQLite store (cfpb_hyde/admin.py).
 """
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -769,3 +770,8 @@ def run_tui():
     root.addHandler(handler)
     cfg = load()
     HydeApp(None, AdminStore(path(cfg.paths.admin_db)), handler, cfg=cfg).run()
+    # Hard exit: a worker thread still waiting on the model server (or the JVM) otherwise keeps the
+    # process, and its memory, alive after the UI has closed (served tabs leaked ~2 GiB each).
+    logging.shutdown()
+    sys.stdout.flush()
+    os._exit(0)
