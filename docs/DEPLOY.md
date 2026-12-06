@@ -54,7 +54,7 @@ The same `CFPB_*` overrides work natively (`cfpb_hyde/config.py`). Gemma 4 think
 - Downloads: app image build (~3.3 GB image; the CPU-only torch comes from the [PyTorch CPU index](https://docs.astral.sh/uv/guides/integration/pytorch/)),
   `ollama/ollama`, `gemma4:e2b` 4.6 GB, GGUF 84 MB, index asset 622 MiB (737 MB extracted). Allow about 12 GB of free disk.
 - Time: dominated by the downloads. Once downloaded, fetch + verify takes about 15 s, and each tab loads the indexes in about 4 s.
-- Query latency on CPU (gemma4:e2b): BM25 under 1 s; HyDE and hybrid about 15–30 s (5 generations + 6 embeddings).
+- Query latency on CPU (gemma4:e2b, DP9): BM25 about 0.01 s; HyDE and hybrid median about 12 s (8–17 s); the first query after a model load about 23 s. Fresh clone to a running app: about 2 min on a fast connection with a warm build cache.
 - RAM: Ollama with e2b about 4.6 GiB; each open browser tab about 2 GiB. Use **one tab** with Docker Desktop's
   default allowance. For more tabs or `gemma4:e4b`, raise the memory to ≥12 GiB
   ([Docker Desktop settings](https://docs.docker.com/desktop/settings-and-maintenance/settings/), Resources).
@@ -62,6 +62,9 @@ The same `CFPB_*` overrides work natively (`cfpb_hyde/config.py`). Gemma 4 think
 ## Troubleshooting
 - **Page loads but the terminal stays blank or disconnects.** The container ran out of memory; close other tabs or raise
   Docker's memory. Check with `docker stats`.
+- **Searches fail with HTTP 500 from `ollama:11434`.** The Ollama runner was OOM-killed
+  (`docker inspect cfpb410-ollama-1 --format '{{.State.OOMKilled}}'`). Keep one tab open. If memory stays high
+  after closing tabs, a tab process may have lingered (seen once, DP9): `docker compose restart app`.
 - **`app` never starts.** One of the one-shots failed: `docker compose logs models assets`. A sha256 mismatch means a
   corrupt or partial download; rerun `docker compose up`.
 - **"Search failed … 500" on `hostgpu`.** The host server returned an error (seen with LM Studio while it was

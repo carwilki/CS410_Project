@@ -1,0 +1,53 @@
+{"bm25": 0.01, "hyde": 11.77, "hybrid": 11.84}
+{"bm25": 0.02, "hyde": 15.74, "hybrid": 16.87}
+{"bm25": 0.0, "hyde": 10.41, "hybrid": 10.88}
+{"bm25": 0.0, "hyde": 14.65, "hybrid": 12.07}
+{"bm25": 0.0, "hyde": 9.07, "hybrid": 8.18}
+{
+ "generator": "gemma4:e2b",
+ "embedder": "nomic-embed-v1.5-q4",
+ "index_open_s": 0.22,
+ "warm_s": 0.79,
+ "per_query": [
+  {
+   "bm25": 0.01,
+   "hyde": 11.77,
+   "hybrid": 11.84
+  },
+  {
+   "bm25": 0.02,
+   "hyde": 15.74,
+   "hybrid": 16.87
+  },
+  {
+   "bm25": 0.0,
+   "hyde": 10.41,
+   "hybrid": 10.88
+  },
+  {
+   "bm25": 0.0,
+   "hyde": 14.65,
+   "hybrid": 12.07
+  },
+  {
+   "bm25": 0.0,
+   "hyde": 9.07,
+   "hybrid": 8.18
+  }
+ ],
+ "bm25": {
+  "median_s": 0.0,
+  "min_s": 0.0,
+  "max_s": 0.02
+ },
+ "hyde": {
+  "median_s": 11.77,
+  "min_s": 9.07,
+  "max_s": 15.74
+ },
+ "hybrid": {
+  "median_s": 11.84,
+  "min_s": 8.18,
+  "max_s": 16.87
+ }
+}
