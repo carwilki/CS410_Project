@@ -56,7 +56,7 @@ eval:
   # UMBRELA default is 100 (gpt_judge.py:331). Observed 2026-11-15: gemma-4-26b-a4b ignores "without providing any
   # reasoning", writes ~300 tokens of steps, and at 100 is cut off -> parser picks a stray digit (docs/probe_out/p5_judge_smoke.json).
   judge_max_tokens: 512                  # deviation from UMBRELA 100 (DECISIONS V3, user 2026-11-15)
-  judge_prompt: structured                       # v8 | strict | structured (DECISIONS V10)
+  judge_prompt: v8                       # v8 | strict | structured (DECISIONS V10, V16: v8 is the headline judge)
   judge_reasoning: false                 # true = Gemma thinking on for the judge (V10)
   judge_reasoning_max_tokens: 4096       # max_tokens when reasoning is on (thinking counts against it)
 

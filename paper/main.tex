@@ -1,0 +1,463 @@
+% CS410 (UIUC, Fall 2026) project summary paper.
+% Style files: acl.sty and acl_natbib.bst from https://github.com/acl-org/acl-style-files
+% at commit d5adc823ff0f80f98c80405ca0ab66c68e684409 (downloaded 2026-12-06).
+% Build: latexmk -pdf main.tex   (see README.md)
+\documentclass[11pt]{article}
+\usepackage[final]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+% Visible marker for numbers that are not measured yet.
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
+\newcommand{\cmd}[1]{\texttt{#1}}
+
+\title{Describe Your Situation, Find Similar Complaints:\\
+Zero-Shot HyDE + BM25 Hybrid Search over 3.85M CFPB Complaint Narratives}
+
+\author{Carson Wilkins \\
+  University of Illinois Urbana-Champaign}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Consumers who file a financial complaint usually know their situation but not the vocabulary of the
+products and regulations involved. We build a zero-shot search engine that takes a plain-language
+description of a situation and returns similar real complaints from the 3,851,415 public narratives
+in the CFPB Consumer Complaint Database. Queries are expanded with HyDE: a small instruction-tuned
+model (Gemma~4 E4B) writes five hypothetical complaint narratives, which are embedded with
+nomic-embed-text v1.5 and averaged with the query vector. The dense ranking is fused with BM25 by a
+min--max-normalized convex combination. The system ships as a Textual terminal interface with
+built-in human and LLM relevance grading, a resumable index build, and a Docker Compose deployment
+served in the browser. On 30 queries, human grades of a uniform pool sample give an estimated P@20 of
+0.89 for HyDE and hybrid versus 0.51 for BM25. LLM-judged nDCG@10 also favors HyDE (0.943 vs.\ 0.871,
+$p=0.001$), but the judge agrees only fairly with the human ($\kappa_w=0.34$), and a stricter judge
+prompt reverses the direction, so we treat the human estimate as the primary evidence.
+\end{abstract}
+
+\section{Introduction}
+
+The Consumer Financial Protection Bureau (CFPB) publishes millions of consumer complaints, including
+free-text narratives written by the consumers themselves \citep{cfpb2026complaints}. For someone with a
+new problem, these narratives are a practical resource: finding people in the same situation shows how
+companies responded and which issue category applies. But a consumer writes ``they keep calling me
+about a debt I already paid off with my old bank'', not ``debt collection: attempts to collect debt not
+owed''. Keyword search fails on this vocabulary gap, and supervised dense retrievers need relevance
+labels that do not exist for this collection.
+
+We therefore build a \emph{zero-shot} search engine. Hypothetical Document Embeddings
+\citep[HyDE;][]{gao2023hyde} let a language model write documents that look like the target
+collection, and the retrieval happens in document space. We adapt HyDE to complaint narratives, fuse
+it with BM25 \citep{robertson2009bm25} via Pyserini \citep{lin2021pyserini}, and wrap it in an
+interactive application. Our contributions are:
+(1) a working search application over the full 3.85M-narrative corpus, built entirely from local
+open-weight models;
+(2) an evaluation that combines a depth-20 pool, two zero-shot LLM judges, and a judge-free human
+estimate, with an honest account of where the judge-based numbers disagree; and
+(3) a fusion-weight study with cross-validation.
+
+\section{Related Work}
+
+\paragraph{Dense and zero-shot retrieval.}
+Dense Passage Retrieval \citep{karpukhin2020dpr} trains a dual encoder on labeled question--passage
+pairs. Contriever \citep{izacard2022contriever} removes the labels through contrastive pretraining.
+HyDE \citep{gao2023hyde} goes further: an instruction-following LLM generates hypothetical
+documents for the query, and an unsupervised encoder (Contriever in the original) embeds them. The
+mean of the hypothetical-document and query embeddings is the search vector, so the encoder only ever
+compares documents with documents. We keep this design and replace Contriever with
+nomic-embed-text v1.5 \citep{nussbaum2025nomic}.
+
+\paragraph{Hybrid fusion.}
+Dense--sparse hybrids that interpolate BM25 and dense scores are a strong baseline in replications of
+DPR \citep{ma2021replication}, and Pyserini implements this interpolation \citep{lin2021pyserini}.
+Reciprocal rank fusion \citep[RRF;][]{cormack2009rrf} combines ranks instead of scores.
+\citet{bruch2024fusion} compare the two and find that RRF is sensitive to its parameters, that a convex
+combination (CC) of normalized scores outperforms RRF in- and out-of-domain, and that CC is sample
+efficient, needing only a few examples to tune its single weight. This motivates our normalized CC and
+our small-sample tuning of its weight.
+
+\paragraph{LLM relevance judgments.}
+\citet{thomas2024llm} showed that a carefully prompted LLM can predict searcher preferences well
+enough to label at scale. UMBRELA \citep{upadhyay2024umbrela} is an open reproduction of that Bing
+prompt on a 0--3 scale. \citet{faggioli2023perspectives} caution that LLM judgments can be biased and
+should be validated against humans. Relevance judgments vary even between human assessors
+\citep{voorhees2000variations}. We follow this advice and measure judge--human agreement before trusting
+any judge-based metric.
+
+\section{Data}
+
+We use the full CFPB export \citep{cfpb2026complaints}: 21 zip files, each with one CSV and an identical
+16-column header, totaling 17,533,918 complaints with unique IDs. Of these, 3,851,415 have a non-empty
+consumer narrative; these form the corpus. Each document keeps its metadata (date, product,
+sub-product, issue, sub-issue, company, company response, state, and others) for display. Measured
+with the nomic tokenizer and its \cmd{search\_document:} prefix, narrative lengths have a median of 155
+tokens, p75 288, p95 690, p99 1,327, and a maximum of 20,838. Only 13,334 narratives (0.35\%) exceed the
+embedder's 2,048-token context; they are embedded truncated and logged. The corpus contains exact
+duplicates, for example one template submitted many times, which matters for evaluation
+(Section~\ref{sec:limits}).
+
+\section{Method}
+
+\paragraph{HyDE.}
+For a query $q$ the generator writes $N=5$ hypothetical narratives $\hat d_1,\dots,\hat d_N$ with five
+independent requests (temperature 0.7, top-$p$ 1.0, at most 512 tokens, stop sequence
+\verb|"\n\n\n"|; the sampling defaults of the HyDE code, \citealp{hyde2022code}, except $N$, which is 8
+there). The user prompt keeps the shape of the HyDE templates: ``Please write a consumer complaint
+narrative, in the style of a CFPB submission, describing the situation. Situation: $\{q\}$
+Narrative:''. We add a system turn asking for plain first-person prose without headings or
+placeholders, because without it Gemma wrote form letters. Gemma's thinking mode is disabled
+\citep{google2026gemmaprompt}. Following HyDE's Eq.~3, the search vector is the unweighted mean
+\begin{equation}
+  \hat v_q = \frac{1}{N+1}\Big[f_q(q) + \sum_{k=1}^{N} f_d(\hat d_k)\Big],
+  \label{eq:hyde}
+\end{equation}
+where $f_q$ and $f_d$ are nomic-embed-text v1.5 (768 dimensions) with the model's
+\cmd{search\_query:} and \cmd{search\_document:} prefixes \citep{nomic2024embedcard}. Hypothetical
+narratives stand in for documents, so they take the document prefix. Each $f$ returns a unit vector,
+and $\hat v_q$ is not re-normalized, as in the reference implementation. Dense scores are exact inner
+products over all 3.85M document vectors in a Faiss flat index \citep{johnson2021faiss,douze2026faiss}.
+
+\paragraph{BM25.}
+The sparse side is Lucene BM25 \citep{lucene2026} through Pyserini and Anserini
+\citep{lin2021pyserini,yang2017anserini}, with Pyserini's defaults $k_1=0.9$, $b=0.4$.
+
+\paragraph{Fusion.}
+Each retriever returns its top $k_0=1000$ documents. Hybrid mode calls Pyserini's own fusion routine
+(\cmd{HybridSearcher.\_hybrid\_results}, pinned to Pyserini 2.4.0). Over the union of the two lists, a
+document missing from list $X\in\{\mathrm{bm25},\mathrm{dense}\}$ receives that list's minimum score,
+and each list is normalized as
+\begin{equation}
+  \tilde s_X(d) = \frac{s_X(d) - (m_X + M_X)/2}{M_X - m_X},
+  \label{eq:norm}
+\end{equation}
+with $m_X$, $M_X$ the list's minimum and maximum. This is min--max scaling shifted by a constant, so it
+yields the same ranking. The fused score is
+\begin{equation}
+  s(d) = \alpha\,\tilde s_{\mathrm{bm25}}(d) + \tilde s_{\mathrm{dense}}(d),
+  \label{eq:fuse}
+\end{equation}
+which ranks documents exactly like the convex combination
+$\frac{\alpha}{1+\alpha}\tilde s_{\mathrm{bm25}} + \frac{1}{1+\alpha}\tilde s_{\mathrm{dense}}$
+studied by \citet{bruch2024fusion}. Normalization is essential: raw BM25 scores (about 10--20, or 1--2
+after $\times 0.1$) otherwise swamp the dense inner products (about 0.6--0.8). Our evaluation runs used
+Pyserini's default $\alpha=0.1$; after the sweep in Section~\ref{sec:alpha} the shipped default is
+$\alpha=0.5$, a lexical weight of $1/3$.
+
+\section{System}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=0.9cm, inner sep=3pt},
+  store/.style={draw, align=center, minimum height=0.9cm, inner sep=3pt, fill=gray!12},
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+  \node[box] (q) at (0,-0.1) {Query $q$\\(plain language)};
+  \node[box] (gen) at (3.4,1) {Generator\\Gemma 4 E4B\\$N{=}5$ narratives};
+  \node[box] (emb) at (6.8,1) {nomic-embed v1.5\\query + docs\\mean, Eq.~\ref{eq:hyde}};
+  \node[box] (faiss) at (10.1,1) {Faiss flat IP\\3.85M $\times$ 768\\top 1000};
+  \node[store] (logs) at (3.4,2.55) {HyDE logs (prompts, outputs)};
+  \node[box, minimum width=2.4cm] (bm) at (5.1,-1.15) {Lucene BM25\\top 1000};
+  \node[box] (fuse) at (13.2,-0.1) {Normalize +\\fuse, Eqs.~\ref{eq:norm}--\ref{eq:fuse}\\(Pyserini)};
+  \node[box] (tui) at (13.2,-2.6) {Textual TUI\\results, \cmd{:open},\\\cmd{:rate}, \cmd{:judge}};
+  \node[store] (db) at (9.4,-2.6) {SQLite admin store\\searches, human +\\LLM grades};
+  \node[box] (judge) at (5.6,-2.6) {LLM judge\\Gemma 4 26B-A4B\\(UMBRELA-style)};
+  \draw[arr] (q) |- (gen);
+  \draw[arr] (q) |- (bm);
+  \draw[arr] (gen) -- (emb);
+  \draw[arr] (emb) -- (faiss);
+  \draw[arr] (faiss) -| (fuse);
+  \draw[arr] (bm) -| ([xshift=-4mm]fuse.south);
+  \draw[arr] ([xshift=4mm]fuse.south) -- ([xshift=4mm]tui.north);
+  \draw[arr] (tui) -- (db);
+  \draw[arr] (judge) -- (db);
+  \draw[arr, dashed] (gen) -- (logs);
+\end{tikzpicture}
+\caption{Query path. All model calls go to one OpenAI-compatible provider (LM Studio by default, Ollama in
+the Docker deployment). The query is embedded with the query prefix; the five hypothetical narratives with
+the document prefix.}
+\label{fig:arch}
+\end{figure*}
+
+\paragraph{Interface.}
+The application is a full-screen Textual \citep{textual2026} terminal UI (Figure~\ref{fig:arch}). The
+user types a situation and sees the top results with rank, score, complaint ID, date, product, issue,
+company, company response, and a snippet; \cmd{:mode} switches between bm25, hyde and hybrid, and
+\cmd{:hyde} shows the generated narratives. Indexes load in a background worker after the UI appears
+(about 17\,s on the development machine, an Apple M5 Max with 64\,GiB RAM), and a status bar shows each
+stage live (generation $n/5$, embedding, dense, BM25, fusion) with elapsed time. Moving work off the UI
+thread reduced the worst event-loop stall during a search to 6\,ms. On the full index, BM25 answers in
+about 0.1\,s and hybrid in about 5\,s; HyDE takes 5--13\,s, almost all of it the five generations.
+
+\paragraph{Admin grading.}
+Relevance grading is built into the interface rather than left to offline scripts. \cmd{:open N} shows
+a full narrative next to the query; keys 0--3 store a human grade and advance to the next result.
+\cmd{:judge} grades every shown result with the LLM judge, and \cmd{:review} lists past searches with
+both kinds of grades. Every search (query, mode, settings, ranked list) and every grade is stored in a
+SQLite database, and every HyDE call writes a JSON log with its prompts, parameters and raw and cleaned
+outputs. The evaluation in Section~\ref{sec:eval} uses the same judge code.
+
+\paragraph{Bootstrap.}
+A fresh clone contains only code. \cmd{main.py bootstrap} (or \cmd{:bootstrap} in the UI) builds
+everything from the CFPB zips: preflight (data, JDK 21, provider, models), corpus (Parquet plus a
+Pyserini JSON collection), BM25 index (22\,s with 16 threads), embeddings (about 270 docs/s with four
+embedder instances, roughly 4\,h), and the Faiss index. Each step is verified (row counts, Lucene
+document count, chunk and vector counts) before a completion marker is written, and markers chain on a
+fingerprint of the input data. Rerunning skips verified steps and resumes embedding from 4,096-document
+checkpoints.
+
+\paragraph{Provider abstraction.}
+All model calls use three OpenAI-compatible endpoints (\cmd{/models}, \cmd{/chat/completions},
+\cmd{/embeddings}), so any compatible server can be configured. Development used LM Studio
+\citep{lmstudio2026,lmstudio2026chat,lmstudio2026embeddings}; provider-specific fields (such as the
+flag that turns off Gemma thinking) live in configuration. Because a Faiss index is tied to the model
+that built it, the bootstrap records the embedder and both the UI and the bootstrap warn on a mismatch.
+
+\paragraph{Deployment.}
+For graders without a 64\,GiB machine, a Docker Compose \citep{docker2026compose} stack (in progress at
+the time of writing) has four services: \cmd{ollama}, a CPU-only Ollama server
+\citep{ollama2026,ollama2026openai}; \cmd{models}, a one-shot job that pulls the models; \cmd{assets},
+which downloads a prebuilt 200,000-document sample index (622\,MiB) from a GitHub Release; and
+\cmd{app}, which serves the TUI in the browser on port 8000 via textual-serve \citep{textualserve2026}.
+The sample contains every pooled evaluation document plus a seeded, product-stratified draw, with
+vectors copied from the full index rather than re-embedded. Query embedding uses the same Q4\_K\_M
+nomic-embed GGUF as the index, and \cmd{gemma4:e2b} \citep{gemmateam2026gemma4} replaces E4B as the CPU
+generator. Cold start and query latency on CPU: \todo{measure startup time and per-query latency for
+bm25 / hyde / hybrid in the Docker stack}.
+
+\section{Evaluation Setup}
+\label{sec:eval}
+
+\paragraph{Queries and pool.}
+We wrote 30 queries in consumer language covering the product and issue distribution (11 short, 12
+medium, 7 long). Each mode produced a top-100 run; one HyDE generation per query was shared by hyde and
+hybrid ($\alpha=0.1$) and logged. Following TREC-style depth pooling, the union of each mode's top 20
+gives 1,225 query--document pairs (39--59 per query, mean 40.8). BM25 and HyDE share only 0.37 documents
+per query in their top 20: they find almost disjoint result sets.
+
+\paragraph{LLM judge.}
+Gemma~4 26B-A4B \citep{google2026gemma4moe} judges each pair on UMBRELA's 0--3 scale
+\citep{upadhyay2024umbrela,umbrela2024code} at temperature 0, with thinking off. We changed two things.
+First, the verbatim prompt gave a narrative that mirrored the query a 1, as an ``anecdotal description''
+rather than an answer, so the level definitions were reworded from ``answers the query'' to ``describes
+the same situation'' (prompt \textbf{v8}). Second, at UMBRELA's 100-token limit the judge's numbered steps
+were cut off and the parser read the ``2'' of ``Step 2'' as a grade, so we allow 512 tokens. Because v8
+graded 96\% of the pool as relevant, we also tried zero-shot variants on a development sample: a
+\textbf{strict} rubric, each with and without Gemma reasoning, and a \textbf{structured} prompt that
+makes the judge state the query's core problem and details, compare them with the passage, and then
+grade (``sharing a product, company type or topic is not enough for 2 or 3'').
+
+\paragraph{Human grades.}
+The author graded two disjoint uniform samples of the pool, blind to mode and judge grade, with a
+resumable command-line grader: a development sample (50 pairs, seed 410) used to choose a prompt and a
+held-out sample (50 pairs, seed 411) used to confirm it. Because the samples are uniform over the pool,
+the sampled pairs that fall in a mode's top 20 are a uniform sample of that mode's top 20. Their share
+graded $\geq 2$ is thus an unbiased, judge-free estimate of P@20.
+
+\paragraph{Agreement and metrics.}
+Judge--human agreement is Cohen's $\kappa$ \citep{cohen1960kappa}, both quadratic-weighted over 0--3
+($\kappa_w$) and binary at grade $\geq 2$, computed with scikit-learn \citep{pedregosa2011sklearn}, with
+2,000-sample bootstrap CIs over pairs \citep{efron1993bootstrap}. Retrieval metrics are nDCG@10
+\citep{jarvelin2002ndcg} with the 0--3 grades as gains and P@10 at grade $\geq 2$, from trec\_eval
+\citep{treceval2026} as bundled with Pyserini (\cmd{-c -M 10 -l 2}); unjudged documents count as
+non-relevant. CIs are 95\% percentile bootstraps over queries (10,000 resamples). We compare modes with
+two-sided paired $t$-tests on per-query scores, which \citet{smucker2007significance} found to agree
+closely with randomization and bootstrap tests. We also report the Wilcoxon signed-rank test for
+reference, although the same study advises against it. Tests use SciPy \citep{virtanen2020scipy}, with
+no multiple-comparison correction.
+
+\section{Results}
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+judge & sample & $\kappa_w$ & $\kappa_{\geq 2}$ & exact \\
+\midrule
+v8 & dev (50) & 0.27 & 0.11 & 0.48 \\
+v8 & held-out (50) & 0.39 & 0.27 & 0.56 \\
+v8 & all (100) & \textbf{0.34} & 0.21 & 0.52 \\
+   & \multicolumn{1}{r}{95\% CI} & [0.19, 0.48] & [0.04, 0.39] & \\
+structured & dev (50) & 0.40 & 0.18 & 0.44 \\
+structured & held-out (50) & 0.22 & 0.27 & 0.36 \\
+structured & all (100) & 0.29 & 0.23 & 0.40 \\
+   & \multicolumn{1}{r}{95\% CI} & [0.08, 0.48] & [0.04, 0.42] & \\
+\bottomrule
+\end{tabular}
+\caption{Judge--human agreement. Share of pairs graded $\geq 2$: v8 94\%, structured 89\%, human 71\%.}
+\label{tab:kappa}
+\end{table}
+
+\paragraph{Judge agreement.}
+On the development sample, the structured prompt had the best $\kappa_w$ of the variants (0.45 in the
+dev-only run; v8 0.27, v8 with reasoning 0.33, strict 0.18 with or without reasoning), and we selected
+it. It did not generalize: on the held-out sample its $\kappa_w$ fell to 0.22, below v8's 0.39
+(Table~\ref{tab:kappa}). Over all 100 pairs the two judges are indistinguishable, and both reach only
+fair agreement on the \citet{landis1977agreement} scale. Both are lenient: of the 24 pairs the human
+graded 1, v8 gave 21 a 2 or 3. We use v8 for the headline judge metrics, since it is closer to UMBRELA
+and did better on held-out data, and report structured as a check.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & bm25 & hyde & hybrid \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Human P@20 ($\geq 2$), judge-free}} \\
+P@20 & 0.51 & \textbf{0.89} & \textbf{0.89} \\
+95\% CI & [0.37, 0.65] & [0.81, 0.98] & [0.81, 0.98] \\
+sampled pairs & 49 & 47 & 47 \\
+grade-3 share & 0.18 & 0.66 & 0.66 \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{v8 judge (1,286 judgments)}} \\
+nDCG@10 & 0.871 & \textbf{0.943}$^\dagger$ & \textbf{0.941}$^\dagger$ \\
+P@10 & 0.960 & 0.977 & 0.973 \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{structured judge (1,240 judgments)}} \\
+nDCG@10 & 0.847 & 0.821 & 0.821 \\
+P@10 & 0.913 & 0.943 & 0.943 \\
+\bottomrule
+\end{tabular}
+\caption{Main results on 30 queries; hybrid at $\alpha=0.1$. $^\dagger$Better than bm25, paired
+$t$-test $p\leq 0.002$ (Wilcoxon $p\leq 0.005$). No other difference is significant. Bootstrap 95\%
+CIs for v8 nDCG@10: bm25 [0.836, 0.905], hyde [0.912, 0.970], hybrid [0.909, 0.969].}
+\label{tab:main}
+\end{table}
+
+\paragraph{Human-graded P@20.}
+The judge-free estimate (Table~\ref{tab:main}, top) is our strongest evidence. 89\% of sampled
+HyDE and hybrid top-20 results are relevant, against 51\% for BM25, and the 95\% CIs do not overlap.
+The gap is larger at the top grade: 66\% of HyDE's sampled results describe the same situation (grade
+3), against 18\% for BM25. At $\alpha=0.1$ the sampled hybrid set is identical to HyDE's.
+
+\paragraph{Judge-based metrics.}
+With v8 qrels, hyde and hybrid improve nDCG@10 over BM25 by 0.072 ($p=0.0010$) and 0.070
+($p=0.0016$), while hybrid and hyde do not differ ($-0.002$, $p=0.51$). P@10 does not separate any pair:
+all modes are at 0.96--0.98. With the structured qrels, no difference is significant, and the nDCG@10
+point estimate reverses (hyde $-$ bm25 $=-0.026$, $p=0.29$). The judge-based ordering of hyde versus
+BM25 therefore depends on the judge prompt; only the human estimate settles it.
+
+\subsection{Fusion Weight}
+\label{sec:alpha}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}rccc@{}}
+\toprule
+$\alpha$ & nDCG@10 & P@10 & $p$ vs.\ $\alpha{=}0$ \\
+\midrule
+0 (hyde) & 0.943 & 0.977 & -- \\
+0.1 & 0.941 & 0.973 & 0.51 \\
+0.2 & 0.943 & 0.977 & 0.93 \\
+0.3 & 0.946 & 0.977 & 0.57 \\
+\textbf{0.5} & \textbf{0.946} & 0.977 & 0.57 \\
+0.7 & 0.946 & 0.973 & 0.71 \\
+1 & 0.924 & 0.967 & 0.16 \\
+1.5 & 0.901 & 0.967 & 0.027 \\
+2 & 0.890 & 0.967 & 0.011 \\
+3 & 0.883 & 0.963 & 0.005 \\
+5 & 0.879 & 0.963 & 0.003 \\
+\bottomrule
+\end{tabular}
+\caption{Fusion-weight sweep (v8 qrels, 30 queries, $k_0=1000$, normalization on). $p$: paired
+$t$-test on nDCG@10.}
+\label{tab:alpha}
+\end{table}
+
+To tune $\alpha$ without new generations, we re-embedded each query and its five logged hypothetical
+narratives. The rebuilt candidate lists reproduce the saved runs' scores to six decimals for 30/30
+queries. Every new top-10 document was judged with v8 (61 new judgments). nDCG@10 is flat for
+$\alpha\le 0.7$ (0.941--0.946) and falls once BM25 dominates; $\alpha\ge 1.5$ is significantly worse than
+dense-only (Table~\ref{tab:alpha}). No $\alpha$ on the plateau beats dense-only.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+ & nDCG@10 & $p$ vs.\ hyde & $p$ vs.\ bm25 \\
+\midrule
+5-fold CV (held-out) & 0.937 & 0.25 & 0.0011 \\
+best on all 30 ($\alpha{=}0.7$) & 0.946 & 0.71 & 0.0002 \\
+chosen $\alpha=0.5$ & 0.946 & 0.57 & 0.0005 \\
+\bottomrule
+\end{tabular}
+\caption{Cross-validated fusion weight (paired $t$-test; hyde 0.943, bm25 0.871). CV 95\% CI [0.908,
+0.963].}
+\label{tab:cv}
+\end{table}
+
+Because $\alpha$ is tuned and evaluated on the same 30 queries, we also ran 5-fold cross-validation:
+each fold picks the $\alpha$ with the best mean nDCG@10 on 24 queries (ties to the smaller $\alpha$) and
+scores it on the remaining 6. The folds chose 0.7, 0, 0.7, 0.3 and 0.5. The held-out estimate, 0.937,
+beats BM25 ($p=0.001$) but not dense-only (Table~\ref{tab:cv}). We ship the median fold choice,
+$\alpha=0.5$: it lies inside the plateau and away from the drop at $\alpha=1$, and it keeps a lexical
+weight of $1/3$. Its gain over the old default of 0.1 (+0.004 nDCG@10, $p=0.19$) is not significant.
+On these queries, hybrid's value is robustness, a lexical signal for queries where generation goes
+wrong, rather than a measured gain.
+
+\section{Discussion and Limitations}
+\label{sec:limits}
+
+\paragraph{The judge is only fairly reliable.}
+With $\kappa_w\approx 0.34$ and 89--94\% of pairs graded relevant (human: 71\%), judge P@10 sits at the
+ceiling (0.96--0.98 for every mode) and cannot separate the modes. The judge's leniency compresses
+differences, and the two prompts disagree on the sign of hyde $-$ bm25 nDCG@10. Selecting a prompt on 50
+dev pairs overfit: the structured prompt's dev lead vanished on held-out data. This matches the caution
+of \citet{faggioli2023perspectives}: without the human samples we would have reported either direction
+with confidence.
+
+\paragraph{Human evidence is thin.}
+One annotator, who is also the author, graded 100 of the 1,225 pooled pairs. The P@20 estimate rests
+on 47--49 pairs per mode and on a binary threshold that the author set. Even so, the gap of 38 points has
+non-overlapping CIs, and the lower bound for HyDE (0.81) is well above the upper bound for BM25 (0.65).
+
+\paragraph{Few queries.}
+With 30 queries, one query moves mean nDCG@10 by up to about 0.03, and we do not correct for multiple
+comparisons. The fusion-weight conclusions are especially fragile: the plateau differences are within
+noise.
+
+\paragraph{Duplicates and ties.}
+Exact duplicate narratives produce exact score ties. trec\_eval ignores the rank column and breaks
+score ties by document ID in descending order. For one query, all 100 HyDE hits were copies of the same
+narrative, so trec\_eval moved 15 unjudged copies into the top 10, where they counted as non-relevant.
+Judging them (all grade 3) raised HyDE nDCG@10 from 0.914 to 0.943. Adding judgments also changes the
+ideal DCG, so BM25 moved from 0.873 to 0.871. A deployed system should collapse duplicates before
+display.
+
+\paragraph{Other caveats.}
+Generation at temperature 0.7 is stochastic, so fresh HyDE runs differ from the logged ones the sweep
+reuses. The pool contains only the top 20 of the three original runs. The CPU deployment uses a smaller
+generator (E2B) and a 200k-document sample, neither of which we evaluated.
+
+\section{Conclusion}
+
+HyDE transfers well to a domain where users describe situations rather than issue labels. With a 4B
+generator and an off-the-shelf embedder, no training data, and an exact search over 3.85M narratives, it
+raises the estimated share of relevant top-20 results from 0.51 to 0.89 relative to BM25 by human
+grades. Normalized score fusion with BM25 neither helps nor hurts measurably on our queries; we keep it
+at a lexical weight of $1/3$ for robustness. The evaluation is the more transferable lesson. A zero-shot
+LLM judge agreed only fairly with a human, its leniency put P@10 at the ceiling, and a prompt chosen on
+development data reversed the system ordering. A small, uniformly sampled human check was cheap and
+decisive.
+
+\paragraph{Reproducibility.}
+Code, configuration, queries, runs, qrels, human grades, and evaluation scripts are at
+\url{https://github.com/carwilki/CS410_Project}. \cmd{main.py bootstrap} rebuilds all indexes from the
+CFPB export; \cmd{eval/RESULTS.md} lists the commands that regenerate every number in this paper, and
+\cmd{docs/DECISIONS.md} records each design choice with its source.
+
+\bibliography{refs}
+
+\end{document}
