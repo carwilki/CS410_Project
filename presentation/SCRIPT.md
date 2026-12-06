@@ -1,6 +1,6 @@
 # Tutorial video script: CFPB Complaint Search (Zero-Shot HyDE + BM25 Hybrid Retrieval)
 
-Deck: `presentation/CFPB_HyDE_Search.pptx` (13 slides). Target length: about 9 min 45 s. Docker timings are measured (docs/DEPLOY.md, DECISIONS DP7–DP9).
+Deck: `presentation/CFPB_HyDE_Search.pptx` (13 slides; this narration is also in each slide's speaker notes). Target length: about 9 min 45 s. Docker timings are measured (docs/DEPLOY.md, DECISIONS DP7–DP9).
 
 | # | Slide | Target |
 |---|---|---|
