@@ -325,7 +325,7 @@ Full write-up, method and reproduction commands: [`eval/RESULTS.md`](eval/RESULT
 uv run pytest -q
 ```
 
-46 tests cover the Eq. 3 mean, prefixes, reasoning stripping, fusion against hand-computed values, the HyDE log, the admin store, the provider and bootstrap verification, trec I/O, statistics, and the α tuning. The tests do not need the indexes or a model server.
+60 tests cover the Eq. 3 mean, prefixes, reasoning stripping, fusion against hand-computed values, the HyDE log, the admin store, the provider and bootstrap verification, trec I/O, statistics, and the α tuning. The tests do not need the indexes or a model server.
 
 ### Configuration
 
