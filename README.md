@@ -14,8 +14,8 @@ Zero-shot semantic search over the CFPB Consumer Complaint Database ([CFPB 2026]
 3. [How it works (implementation)](#3-how-it-works-implementation)
 4. [Evaluation results](#4-evaluation-results)
 5. [Tests, configuration and repo layout](#5-tests-configuration-and-repo-layout)
-6. [References](#references)
-7. [Appendix: full-scale native build (developer, optional)](#appendix-full-scale-native-build-developer-optional)
+6. [Appendix: full-scale native build (developer, optional)](#appendix-full-scale-native-build-developer-optional)
+7. [References](#references)
 
 ---
 
@@ -82,7 +82,7 @@ docker compose down -v       # reset: deletes the volumes, including models, ind
 |---|---|
 | `cpu` (default) | Ollama in Docker on CPU, `gemma4:e2b` as generator and judge. |
 | `judge26b` | As `cpu`, but the `:judge` model is `gemma4:26b-a4b` (about 18 GB download; needs a much larger memory allowance). |
-| `hostgpu` | No Ollama container. The app uses an OpenAI-compatible GPU model server on the host, at `http://host.docker.internal:1234/v1` by default. A hybrid search took about 6.4 s with a host GPU (DP8). Developer option; see the [Appendix](#appendix-full-scale-native-build-developer-optional). |
+| `hostgpu` | No Ollama container. The app uses a GPU model server on the host (e.g. LM Studio or a native Ollama), at `http://host.docker.internal:1234/v1` by default. A hybrid search took about 6.4 s with a host GPU (DP8). Developer option; see the [Appendix](#appendix-full-scale-native-build-developer-optional). |
 
 Example: `docker compose --profile hostgpu up`. A `--profile` flag replaces the `.env` default.
 
@@ -202,7 +202,7 @@ The three stores on the right (`corpus.parquet`, the Lucene index and the Faiss 
 
 HyDE ([Gao et al. 2023](https://aclanthology.org/2023.acl-long.99/); [code](https://github.com/texttron/hyde)) replaces a trained query encoder with generation. An instruction-following LLM writes documents that *would* answer the query, and an unsupervised embedder maps them into the document space. The generated documents may contain made-up details; the embedding keeps the situation and drops the specifics. The steps for each query (`cfpb_hyde/hyde.py`) are:
 
-1. **Generate N = 5 hypothetical complaints** with Gemma 4 ([Gemma Team 2026](https://arxiv.org/abs/2607.02770)), `gemma4:e2b` in Docker. The user prompt follows the shape of HyDE's templates: `Please write a consumer complaint narrative, in the style of a CFPB submission, describing the situation.\nSituation: {query}\nNarrative:`. A system turn restricts the style to first-person prose without headings or placeholders, because Gemma otherwise writes form letters. Settings: temperature 0.7, top_p 1.0, max_tokens 512, and reasoning turned off with `reasoning_effort: "none"` (DECISIONS R5). The five documents are five concurrent requests rather than one request with `n` = 5; Ollama serves them in parallel (`OLLAMA_NUM_PARALLEL=5`). Any leaked thinking blocks are stripped (`reasoning.py`).
+1. **Generate N = 5 hypothetical complaints** with `gemma4:e2b` ([Gemma Team 2026](https://arxiv.org/abs/2607.02770)), the deployed generator (the evaluation used the larger `google/gemma-4-e4b`). The user prompt follows the shape of HyDE's templates: `Please write a consumer complaint narrative, in the style of a CFPB submission, describing the situation.\nSituation: {query}\nNarrative:`. A system turn restricts the style to first-person prose without headings or placeholders, because Gemma otherwise writes form letters. Settings: temperature 0.7, top_p 1.0, max_tokens 512, and reasoning turned off with `reasoning_effort: "none"` (DECISIONS R5). The five documents are five concurrent requests rather than one request with `n` = 5; Ollama serves them in parallel (`OLLAMA_NUM_PARALLEL=5`). Any leaked thinking blocks are stripped (`reasoning.py`).
 2. **Embed** the query and the five documents with nomic-embed-text-v1.5 ([Nussbaum et al. 2025](https://openreview.net/forum?id=IPmzyQSiQE)), 768 dimensions; Ollama serves the Q4_K_M GGUF as `nomic-embed-v1.5-q4`. The model is trained with task prefixes ([model card](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5)): the query gets `search_query: `, and the hypothetical documents get `search_document: `, the same prefix used when indexing the corpus.
 3. **Average** them (Gao et al. 2023, Eq. 3), including the query itself:
 
@@ -361,50 +361,6 @@ data/ artifacts/ indexes/ hyde_logs/ admin/   generated or downloaded; not in gi
 
 ---
 
-## References
-
-Inline citations above link to these sources (the Appendix cites its model-server sources inline). The verified bibliography, with BibTeX keys, is in [`docs/REFERENCES.md`](docs/REFERENCES.md) and `paper/refs.bib`.
-
-**Retrieval methods and toolkits**
-- Gao, L., Ma, X., Lin, J., Callan, J. 2023. Precise Zero-Shot Dense Retrieval without Relevance Labels. ACL 2023, pp. 1762–1777. https://aclanthology.org/2023.acl-long.99/
-- Lin, J., Ma, X., Lin, S.-C., Yang, J.-H., Pradeep, R., Nogueira, R. 2021. Pyserini: A Python Toolkit for Reproducible Information Retrieval Research with Sparse and Dense Representations. SIGIR 2021, pp. 2356–2362. https://doi.org/10.1145/3404835.3463238
-- Yang, P., Fang, H., Lin, J. 2017. Anserini: Enabling the Use of Lucene for Information Retrieval Research. SIGIR 2017, pp. 1253–1256. https://doi.org/10.1145/3077136.3080721
-- Ma, X., Sun, K., Pradeep, R., Lin, J. 2021. A Replication Study of Dense Passage Retriever. arXiv:2104.05740. https://arxiv.org/abs/2104.05740
-- Izacard, G., Caron, M., Hosseini, L., Riedel, S., Bojanowski, P., Joulin, A., Grave, E. 2022. Unsupervised Dense Information Retrieval with Contrastive Learning. TMLR. https://openreview.net/forum?id=jKN1pXi7b0
-- Bruch, S., Gai, S., Ingber, A. 2024. An Analysis of Fusion Functions for Hybrid Retrieval. ACM TOIS 42(1), pp. 1–35. https://doi.org/10.1145/3596512
-- Cormack, G. V., Clarke, C. L. A., Büttcher, S. 2009. Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods. SIGIR 2009, pp. 758–759. https://doi.org/10.1145/1571941.1572114
-- Robertson, S., Zaragoza, H. 2009. The Probabilistic Relevance Framework: BM25 and Beyond. Foundations and Trends in IR. https://doi.org/10.1561/1500000019
-- Nussbaum, Z., Morris, J. X., Mulyar, A., Duderstadt, B. 2025. Nomic Embed: Training a Reproducible Long Context Text Embedder. TMLR. https://openreview.net/forum?id=IPmzyQSiQE
-- Johnson, J., Douze, M., Jégou, H. 2021. Billion-Scale Similarity Search with GPUs. IEEE Transactions on Big Data 7(3), pp. 535–547. https://doi.org/10.1109/TBDATA.2019.2921572
-- Douze, M., Guzhva, A., Deng, C., Johnson, J., Szilvasy, G., Mazaré, P.-E., Lomeli, M., Hosseini, L., Jégou, H. 2026. The Faiss Library. IEEE Transactions on Big Data 12(2), pp. 346–361. https://doi.org/10.1109/TBDATA.2025.3618474
-- Gemma Team. 2026. Gemma 4 Technical Report. arXiv:2607.02770. https://arxiv.org/abs/2607.02770
-
-**Evaluation and relevance judging**
-- Upadhyay, S., Pradeep, R., Thakur, N., Craswell, N., Lin, J. 2024. UMBRELA: UMbrela is the (Open-Source Reproduction of the) Bing RELevance Assessor. arXiv:2406.06519. https://arxiv.org/abs/2406.06519
-- Thomas, P., Spielman, S., Craswell, N., Mitra, B. 2024. Large Language Models can Accurately Predict Searcher Preferences. SIGIR 2024, pp. 1930–1940. https://doi.org/10.1145/3626772.3657707
-- Faggioli, G., et al. 2023. Perspectives on Large Language Models for Relevance Judgment. ICTIR 2023, pp. 39–50. https://doi.org/10.1145/3578337.3605136
-- Järvelin, K., Kekäläinen, J. 2002. Cumulated Gain-Based Evaluation of IR Techniques. ACM TOIS 20(4), pp. 422–446. https://doi.org/10.1145/582415.582418
-- Cohen, J. 1960. A Coefficient of Agreement for Nominal Scales. Educational and Psychological Measurement 20(1), pp. 37–46. https://doi.org/10.1177/001316446002000104
-- Smucker, M. D., Allan, J., Carterette, B. 2007. A Comparison of Statistical Significance Tests for Information Retrieval Evaluation. CIKM 2007, pp. 623–632. https://doi.org/10.1145/1321440.1321528
-- Efron, B., Tibshirani, R. J. 1993. An Introduction to the Bootstrap. Springer. https://doi.org/10.1007/978-1-4899-4541-9
-- Virtanen, P., et al. 2020. SciPy 1.0: Fundamental Algorithms for Scientific Computing in Python. Nature Methods 17(3), pp. 261–272. https://doi.org/10.1038/s41592-019-0686-2
-- Pedregosa, F., et al. 2011. Scikit-learn: Machine Learning in Python. JMLR 12(85), pp. 2825–2830. https://jmlr.org/papers/v12/pedregosa11a.html
-- NIST. trec_eval. https://github.com/usnistgov/trec_eval
-- Castorini. UMBRELA code (commit e2c4e41). https://github.com/castorini/umbrela
-- texttron. HyDE code (commit a2fd873). https://github.com/texttron/hyde
-
-**Data, models and software** (accessed 2026-12-06)
-- Consumer Financial Protection Bureau. Consumer Complaint Database. https://www.consumerfinance.gov/data-research/consumer-complaints/ ; complaint data API: https://cfpb.github.io/api/ccdb/api.html
-- Google. Gemma 4 Model Card. https://gemma.ai/models/gemma-4/model-card/ ; google/gemma-4-E4B-it: https://huggingface.co/google/gemma-4-E4B-it ; google/gemma-4-26B-A4B-it: https://huggingface.co/google/gemma-4-26B-A4B-it
-- Google. Gemma Prompt Formatting and Control Tokens. https://gemma.ai/get-started/prompt-formatting/
-- Nomic AI. nomic-ai/nomic-embed-text-v1.5 (model card). https://huggingface.co/nomic-ai/nomic-embed-text-v1.5
-- Ollama. https://ollama.com/ ; OpenAI compatibility: https://docs.ollama.com/api/openai-compatibility
-- Textualize. Textual. https://textual.textualize.io/ ; textual-serve: https://github.com/Textualize/textual-serve
-- Docker Inc. Docker Compose. https://docs.docker.com/compose/ ; profiles: https://docs.docker.com/compose/how-tos/profiles/ ; Docker Desktop: https://www.docker.com/products/docker-desktop/
-- Apache Software Foundation. Apache Lucene. https://lucene.apache.org/
-- Astral. uv. https://docs.astral.sh/uv/
-- This project's prebuilt 200k index (release v1.0). https://github.com/carwilki/CS410_Project/releases/tag/v1.0
-
 ## Appendix: full-scale native build (developer, optional)
 
 Evaluators do not need this section; the Docker stack above is the deployed version. This is how the full 3,851,415-narrative index used for the paper was built on a GPU workstation, with LM Studio ([LM Studio](https://lmstudio.ai/); [chat API](https://lmstudio.ai/docs/developer/openai-compat/chat-completions), [embeddings API](https://lmstudio.ai/docs/developer/openai-compat/embeddings); accessed 2026-12-06) as the model server. Because the app only needs an OpenAI-compatible server, the Docker `hostgpu` profile is the bridge between the two setups: it runs the same container against a GPU server on the host (`docker compose --profile hostgpu up`; details in [`docs/DEPLOY.md`](docs/DEPLOY.md)).
@@ -484,6 +440,51 @@ The 200k Docker sample was cut from the full build without re-embedding: `uv run
 The batch evaluation (`scripts/run_pool.py`, `judge.py`, `human_sample.py`, `grade_sample.py`, `kappa.py`, `metrics.py`, `tune_alpha.py`) is documented, with the exact commands to reproduce every number, in [`eval/RESULTS.md`](eval/RESULTS.md#reproduce). `metrics.py` and the `sweep`/`evaluate` steps of `tune_alpha.py` need no model and run from the committed files in `eval/`.
 
 ---
+
+## References
+
+Inline citations above link to these sources. The verified bibliography, with BibTeX keys, is in [`docs/REFERENCES.md`](docs/REFERENCES.md) and `paper/refs.bib`.
+
+**Retrieval methods and toolkits**
+- Gao, L., Ma, X., Lin, J., Callan, J. 2023. Precise Zero-Shot Dense Retrieval without Relevance Labels. ACL 2023, pp. 1762–1777. https://aclanthology.org/2023.acl-long.99/
+- Lin, J., Ma, X., Lin, S.-C., Yang, J.-H., Pradeep, R., Nogueira, R. 2021. Pyserini: A Python Toolkit for Reproducible Information Retrieval Research with Sparse and Dense Representations. SIGIR 2021, pp. 2356–2362. https://doi.org/10.1145/3404835.3463238
+- Yang, P., Fang, H., Lin, J. 2017. Anserini: Enabling the Use of Lucene for Information Retrieval Research. SIGIR 2017, pp. 1253–1256. https://doi.org/10.1145/3077136.3080721
+- Ma, X., Sun, K., Pradeep, R., Lin, J. 2021. A Replication Study of Dense Passage Retriever. arXiv:2104.05740. https://arxiv.org/abs/2104.05740
+- Izacard, G., Caron, M., Hosseini, L., Riedel, S., Bojanowski, P., Joulin, A., Grave, E. 2022. Unsupervised Dense Information Retrieval with Contrastive Learning. TMLR. https://openreview.net/forum?id=jKN1pXi7b0
+- Bruch, S., Gai, S., Ingber, A. 2024. An Analysis of Fusion Functions for Hybrid Retrieval. ACM TOIS 42(1), pp. 1–35. https://doi.org/10.1145/3596512
+- Cormack, G. V., Clarke, C. L. A., Büttcher, S. 2009. Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods. SIGIR 2009, pp. 758–759. https://doi.org/10.1145/1571941.1572114
+- Robertson, S., Zaragoza, H. 2009. The Probabilistic Relevance Framework: BM25 and Beyond. Foundations and Trends in IR. https://doi.org/10.1561/1500000019
+- Nussbaum, Z., Morris, J. X., Mulyar, A., Duderstadt, B. 2025. Nomic Embed: Training a Reproducible Long Context Text Embedder. TMLR. https://openreview.net/forum?id=IPmzyQSiQE
+- Johnson, J., Douze, M., Jégou, H. 2021. Billion-Scale Similarity Search with GPUs. IEEE Transactions on Big Data 7(3), pp. 535–547. https://doi.org/10.1109/TBDATA.2019.2921572
+- Douze, M., Guzhva, A., Deng, C., Johnson, J., Szilvasy, G., Mazaré, P.-E., Lomeli, M., Hosseini, L., Jégou, H. 2026. The Faiss Library. IEEE Transactions on Big Data 12(2), pp. 346–361. https://doi.org/10.1109/TBDATA.2025.3618474
+- Gemma Team. 2026. Gemma 4 Technical Report. arXiv:2607.02770. https://arxiv.org/abs/2607.02770
+
+**Evaluation and relevance judging**
+- Upadhyay, S., Pradeep, R., Thakur, N., Craswell, N., Lin, J. 2024. UMBRELA: UMbrela is the (Open-Source Reproduction of the) Bing RELevance Assessor. arXiv:2406.06519. https://arxiv.org/abs/2406.06519
+- Thomas, P., Spielman, S., Craswell, N., Mitra, B. 2024. Large Language Models can Accurately Predict Searcher Preferences. SIGIR 2024, pp. 1930–1940. https://doi.org/10.1145/3626772.3657707
+- Faggioli, G., et al. 2023. Perspectives on Large Language Models for Relevance Judgment. ICTIR 2023, pp. 39–50. https://doi.org/10.1145/3578337.3605136
+- Järvelin, K., Kekäläinen, J. 2002. Cumulated Gain-Based Evaluation of IR Techniques. ACM TOIS 20(4), pp. 422–446. https://doi.org/10.1145/582415.582418
+- Cohen, J. 1960. A Coefficient of Agreement for Nominal Scales. Educational and Psychological Measurement 20(1), pp. 37–46. https://doi.org/10.1177/001316446002000104
+- Smucker, M. D., Allan, J., Carterette, B. 2007. A Comparison of Statistical Significance Tests for Information Retrieval Evaluation. CIKM 2007, pp. 623–632. https://doi.org/10.1145/1321440.1321528
+- Efron, B., Tibshirani, R. J. 1993. An Introduction to the Bootstrap. Springer. https://doi.org/10.1007/978-1-4899-4541-9
+- Virtanen, P., et al. 2020. SciPy 1.0: Fundamental Algorithms for Scientific Computing in Python. Nature Methods 17(3), pp. 261–272. https://doi.org/10.1038/s41592-019-0686-2
+- Pedregosa, F., et al. 2011. Scikit-learn: Machine Learning in Python. JMLR 12(85), pp. 2825–2830. https://jmlr.org/papers/v12/pedregosa11a.html
+- NIST. trec_eval. https://github.com/usnistgov/trec_eval
+- Castorini. UMBRELA code (commit e2c4e41). https://github.com/castorini/umbrela
+- texttron. HyDE code (commit a2fd873). https://github.com/texttron/hyde
+
+**Data, models and software** (accessed 2026-12-06)
+- Consumer Financial Protection Bureau. Consumer Complaint Database. https://www.consumerfinance.gov/data-research/consumer-complaints/ ; complaint data API: https://cfpb.github.io/api/ccdb/api.html
+- Google. Gemma 4 Model Card. https://gemma.ai/models/gemma-4/model-card/ ; google/gemma-4-E4B-it: https://huggingface.co/google/gemma-4-E4B-it ; google/gemma-4-26B-A4B-it: https://huggingface.co/google/gemma-4-26B-A4B-it
+- Google. Gemma Prompt Formatting and Control Tokens. https://gemma.ai/get-started/prompt-formatting/
+- Nomic AI. nomic-ai/nomic-embed-text-v1.5 (model card). https://huggingface.co/nomic-ai/nomic-embed-text-v1.5
+- Ollama. https://ollama.com/ ; OpenAI compatibility: https://docs.ollama.com/api/openai-compatibility
+- Textualize. Textual. https://textual.textualize.io/ ; textual-serve: https://github.com/Textualize/textual-serve
+- Element Labs. LM Studio. https://lmstudio.ai/ ; OpenAI-compatible chat: https://lmstudio.ai/docs/developer/openai-compat/chat-completions ; embeddings: https://lmstudio.ai/docs/developer/openai-compat/embeddings
+- Docker Inc. Docker Compose. https://docs.docker.com/compose/ ; profiles: https://docs.docker.com/compose/how-tos/profiles/ ; Docker Desktop: https://www.docker.com/products/docker-desktop/
+- Apache Software Foundation. Apache Lucene. https://lucene.apache.org/
+- Astral. uv. https://docs.astral.sh/uv/
+- This project's prebuilt 200k index (release v1.0). https://github.com/carwilki/CS410_Project/releases/tag/v1.0
 
 ## License
 

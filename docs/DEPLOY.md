@@ -30,7 +30,7 @@ Volumes: `cfpb_data` holds the indexes and can be replaced. `cfpb_state` holds w
 - `cpu` (default): Ollama in Docker with `gemma4:e2b` as generator and judge.
 - `judge26b`: as `cpu`, but the judge is `gemma4:26b-a4b` (about 18 GB download; needs a much larger memory allowance).
   `docker compose --profile judge26b up`
-- `hostgpu` (developer option): no Ollama container. The app uses an OpenAI-compatible GPU server on the host.
+- `hostgpu` (developer option): no Ollama container. The app uses a GPU model server on the host (e.g. LM Studio or a native Ollama).
   For a host Ollama: `CFPB_PROVIDER_NAME=ollama CFPB_PROVIDER_URL=http://host.docker.internal:11434/v1 docker compose --profile hostgpu up`.
   The host Ollama must have an embedder created from the same GGUF (see `docker/models.py`). Without these variables,
   the profile targets the developer's LM Studio at `http://host.docker.internal:1234/v1` with the `config.yaml` model ids
