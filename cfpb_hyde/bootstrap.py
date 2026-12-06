@@ -145,8 +145,8 @@ def preflight(k: int, need_build: bool) -> list[str]:
     errors, warnings = [], []
     zips = data_fingerprint()
     if not zips and need_build:
-        errors.append(f"no CFPB zip files in {path(cfg.paths.data_dir)} (expected CCDB_Export_*.zip or "
-                      "complaints.csv.zip); or run `main.py bootstrap --fetch` for the prebuilt sample indexes")
+        errors.append(f"no CFPB zip files in {path(cfg.paths.data_dir)} (expected CCDB_Export_*.zip with the "
+                      "narrative column); or run `main.py bootstrap --fetch` for the prebuilt sample indexes")
     print(f"    data: {len(zips)} zip files", flush=True)
     major = java_major()
     if major is None:
