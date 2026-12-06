@@ -1,0 +1,134 @@
+# CFPB HyDE search in Docker. `docker compose up`, then open http://localhost:8000 (docs/DEPLOY.md).
+# Profiles (default from .env: COMPOSE_PROFILES=cpu):
+#   cpu       Ollama container on CPU: embedder + gemma4:e2b (generator and judge)
+#   judge26b  as cpu, but the judge is gemma4:26b-a4b (large download, ~18 GB RAM)
+#   hostgpu   no Ollama container: the app uses a server on the host (LM Studio by default) at
+#             http://host.docker.internal:1234/v1
+# Select one: `docker compose --profile hostgpu up` or COMPOSE_PROFILES=hostgpu docker compose up
+name: cfpb410
+
+x-app-image: &app-image
+  image: cfpb410-app:latest
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+
+x-app: &app
+  <<: *app-image
+  ports:
+    - "${CFPB_PORT:-8000}:8000"
+  volumes:
+    - cfpb_data:/data
+    - cfpb_state:/state
+  environment: &app-env
+    CFPB_PROVIDER_NAME: ollama
+    CFPB_PROVIDER_URL: http://ollama:11434/v1
+    CFPB_GENERATOR: ${CFPB_GENERATOR:-gemma4:e2b}
+    CFPB_JUDGE: ${CFPB_JUDGE:-gemma4:e2b}
+    CFPB_PUBLIC_URL: http://localhost:${CFPB_PORT:-8000}
+  restart: unless-stopped
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [cpu, judge26b]
+    volumes:
+      - cfpb_ollama_models:/root/.ollama
+    environment:
+      OLLAMA_NUM_PARALLEL: ${OLLAMA_NUM_PARALLEL:-5}   # HyDE sends 5 generation requests at once
+      # per-request context; HyDE needs ~100 prompt + 512 output tokens. The 4096 default x 5 slots
+      # got the runner OOM-killed next to one TUI tab in a 7.7 GiB Docker VM (DECISIONS DP7)
+      OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-2048}
+      OLLAMA_KEEP_ALIVE: 30m
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  models:                          # one-shot: import the embedder GGUF, pull generator/judge
+    <<: *app-image
+    profiles: [cpu, judge26b]
+    command: ["python", "docker/models.py"]
+    volumes:
+      - cfpb_state:/state
+    environment:
+      CFPB_PROVIDER_NAME: ollama
+      OLLAMA_URL: http://ollama:11434
+      CFPB_GENERATOR: ${CFPB_GENERATOR:-gemma4:e2b}
+      CFPB_JUDGE: ${CFPB_JUDGE:-gemma4:e2b}
+      CFPB_EXTRA_MODELS: ${CFPB_EXTRA_MODELS:-}
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  models-judge26b:
+    <<: *app-image
+    profiles: [judge26b]
+    command: ["python", "docker/models.py"]
+    volumes:
+      - cfpb_state:/state
+    environment:
+      CFPB_PROVIDER_NAME: ollama
+      OLLAMA_URL: http://ollama:11434
+      CFPB_JUDGE: gemma4:26b-a4b
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  assets:                          # one-shot: download + verify the prebuilt sample indexes
+    <<: *app-image
+    command: ["python", "main.py", "bootstrap", "--fetch"]
+    volumes:
+      - cfpb_data:/data
+      - cfpb_state:/state
+      # local asset for testing: mount it and set CFPB_ASSET_URL=file:///asset/cfpb_sample200k.tar.gz
+      - ${CFPB_ASSET_DIR:-./docker/no-asset}:/asset:ro
+    environment:
+      CFPB_ASSET_URL: ${CFPB_ASSET_URL:-}
+
+  app:
+    <<: *app
+    profiles: [cpu]
+    depends_on:
+      models:
+        condition: service_completed_successfully
+      assets:
+        condition: service_completed_successfully
+
+  app-judge26b:
+    <<: *app
+    profiles: [judge26b]
+    environment:
+      <<: *app-env
+      CFPB_JUDGE: gemma4:26b-a4b
+    depends_on:
+      models:
+        condition: service_completed_successfully
+      models-judge26b:
+        condition: service_completed_successfully
+      assets:
+        condition: service_completed_successfully
+
+  app-hostgpu:
+    <<: *app
+    profiles: [hostgpu]
+    environment:
+      CFPB_PROVIDER_NAME: ${CFPB_PROVIDER_NAME:-lmstudio}
+      CFPB_PROVIDER_URL: ${CFPB_PROVIDER_URL:-http://host.docker.internal:1234/v1}
+      CFPB_GENERATOR: ${CFPB_GENERATOR:-}
+      CFPB_EMBEDDER: ${CFPB_EMBEDDER:-}
+      CFPB_JUDGE: ${CFPB_JUDGE:-}
+      CFPB_PUBLIC_URL: http://localhost:${CFPB_PORT:-8000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      assets:
+        condition: service_completed_successfully
+
+volumes:
+  cfpb_ollama_models:
+    name: cfpb_ollama_models
+  cfpb_data:          # indexes from the asset (replaceable)
+  cfpb_state:         # admin/ ratings, hyde_logs/, logs/, cached embedder GGUF (keep)
