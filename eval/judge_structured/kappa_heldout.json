@@ -1,0 +1,33 @@
+{
+ "n": 50,
+ "kappa_unweighted": 0.03206291591046584,
+ "kappa_quadratic": 0.21683798335780713,
+ "kappa_binary_ge2": 0.2696629213483146,
+ "exact_agreement": 0.36,
+ "confusion_human_rows_judge_cols": [
+  [
+   1,
+   1,
+   1,
+   1
+  ],
+  [
+   0,
+   2,
+   4,
+   6
+  ],
+  [
+   0,
+   0,
+   4,
+   7
+  ],
+  [
+   0,
+   1,
+   11,
+   11
+  ]
+ ]
+}
