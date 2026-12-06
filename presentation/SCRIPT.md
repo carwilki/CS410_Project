@@ -1,6 +1,6 @@
 # Tutorial video script: CFPB HyDE Search
 
-Deck: `presentation/CFPB_HyDE_Search.pptx` (13 slides). Target length: about 9 min 45 s. Items marked [TBD] depend on the Docker build, which has not been timed yet.
+Deck: `presentation/CFPB_HyDE_Search.pptx` (13 slides). Target length: about 9 min 45 s. Docker timings are measured (docs/DEPLOY.md, DECISIONS DP7–DP9).
 
 | # | Slide | Target |
 |---|---|---|
@@ -47,7 +47,7 @@ Fusion follows Pyserini's hybrid searcher ([Ma et al. 2021](https://arxiv.org/ab
 
 ## 7. Running it: Docker services (0:40)
 
-To run it you need Docker and nothing else. Compose starts four services in order. ollama ([Ollama](https://ollama.com/)) is the model server. models is a one-shot job that pulls the Gemma and nomic weights into ollama. assets is another one-shot job that downloads the prebuilt 200k-document index from a GitHub Release. app is the Textual TUI ([Textual](https://textual.textualize.io/)), served in the browser by textual-serve ([textual-serve](https://github.com/Textualize/textual-serve)) on port 8000. Everything runs on CPU. As an evaluator you run git clone, then docker compose up ([Docker Compose](https://docs.docker.com/compose/)), then open localhost:8000. The first start takes [TBD] minutes, mostly downloads.
+To run it you need Docker and nothing else. Compose starts four services in order. ollama ([Ollama](https://ollama.com/)) is the model server. models is a one-shot job that pulls the Gemma and nomic weights into ollama. assets is another one-shot job that downloads the prebuilt 200k-document index from a GitHub Release. app is the Textual TUI ([Textual](https://textual.textualize.io/)), served in the browser by textual-serve ([textual-serve](https://github.com/Textualize/textual-serve)) on port 8000. Everything runs on CPU. As an evaluator you run git clone, then docker compose up ([Docker Compose](https://docs.docker.com/compose/)), then open localhost:8000. With everything cached it is up in under two minutes; a real first run builds a 3.3 GB image and downloads about 5 GB of models and index, so allow 10 to 30 minutes.
 
 ## 8. Demo (3:00): live segment
 
@@ -55,16 +55,17 @@ Switch from the slide to a terminal and browser. Suggested timing for each step 
 
 1. **[0:15] Start.** In the repo folder, run:
    ```bash
+   git clone https://github.com/carwilki/CS410_Project && cd CS410_Project
    docker compose up
    ```
-   Say: "Compose starts ollama, pulls the models, downloads the sample index, and then starts the app." If the containers are already warm, point at the log lines for each service. First-start time: [TBD].
+   Say: "Compose starts ollama, pulls the models, downloads the sample index, and then starts the app." If the containers are already warm, point at the log lines for each service. First-start time: 107 s with a warm build cache and fast connection; 10–30 min on a true first run.
 2. **[0:10] Open** http://localhost:8000 in the browser. Say: "This is the same terminal UI you'd get locally, served over the web. The indexes load in the background, so the UI comes up right away."
 3. **[0:20] Search.** Type `my bank closed my account without notice and kept my deposit` and press Enter. Say: "The default mode is hybrid."
-4. **[0:20] Status bar.** Point at the status bar above the input. Say: "It shows each stage live, for example 'Generating hypothetical documents (3/5 done)', with elapsed time. On CPU this takes [TBD] seconds." When results appear, read one row aloud: rank, score, complaint ID, date, product, issue, company, company response and a snippet.
+4. **[0:20] Status bar.** Point at the status bar above the input. Say: "It shows each stage live, for example 'Generating hypothetical documents (3/5 done)', with elapsed time. On CPU this takes about 12 seconds, about 23 for the very first query; BM25 alone is about a hundredth of a second." When results appear, read one row aloud: rank, score, complaint ID, date, product, issue, company, company response and a snippet.
 5. **[0:35] Read and grade.** Type `:open 1` (or click the first result's header). Say: "Here's the full narrative, with my query at the top." Read a sentence of it. Press `3` ("same situation"); the grade is saved as a human grade and the viewer moves to the next result. Grade one or two more with `0`–`3`, then use Left/Right to step back and forth. Press Esc to close. Say: "The scale: 3 is the same situation, 2 a similar situation, 1 related but a different situation, 0 not relevant."
 6. **[0:20] `:hyde`.** Type `:hyde`. Say: "These are the five hypothetical complaints Gemma wrote for my query. They're invented, but they use the words real complainants use, and that's why the dense search works."
 7. **[0:25] `:mode bm25` vs hybrid.** Type `:mode bm25` and re-run the same query (press Up to recall it, then Enter). Say: "BM25 alone comes back almost instantly. Notice which results match on words rather than on the situation." Then type `:mode hybrid` and re-run to show the difference.
-8. **[0:20] `:judge`.** Type `:judge`. Say: "This is an admin feature. An LLM judge, Gemma 4 26B with the UMBRELA prompt ([Upadhyay et al. 2024](https://arxiv.org/abs/2406.06519)), grades every result 0 to 3 and shows the grade next to it. The status bar counts progress, for example 'Judging 10 results (4/10 done)'." Judge model and speed in Docker: [TBD].
+8. **[0:20] `:judge`.** Type `:judge`. Say: "This is an admin feature. An LLM judge with the UMBRELA prompt ([Upadhyay et al. 2024](https://arxiv.org/abs/2406.06519)), grades every result 0 to 3 and shows the grade next to it. The status bar counts progress, for example 'Judging 10 results (4/10 done)'." Say: "In the evaluation the judge was Gemma 4 26B; in this Docker stack it defaults to the small gemma4:e2b on CPU, and the 26B judge is the opt-in judge26b profile."
 9. **[0:15] `:review`.** Type `:review`. Say: "Every search is saved with its settings, results and both kinds of ratings, in a SQLite file, so you can compare human and LLM grades later." (`:rate N G` does the same as the viewer keys from the command line, e.g. `:rate 2 1`.)
 10. **[0:20] Ctrl+S settings.** Press Ctrl+S. Say: "Settings for this session: mode, top-n, the fusion α and normalization. You can drag α toward BM25 and watch the ranking change." Close it. Mention `:k 20` for more results, `:help` for the command list, and Ctrl+Q to quit.
 
@@ -72,7 +73,7 @@ Back to the slides.
 
 ## 9. Evaluation setup (0:40)
 
-To evaluate, I wrote 30 queries of varying length and ran all three modes. I pooled each mode's top 20, TREC-style ([Voorhees 2000](https://doi.org/10.1016/S0306-4573(00)00010-8)), which gives 1,225 query-document pairs. Interestingly, BM25 and HyDE shared only 0.37 documents per query in their top 20, so they find very different things. An LLM judge, Gemma 4 26B with the UMBRELA prompt, graded every pair from 0 to 3. To check the judge, I graded 100 randomly sampled pairs myself without seeing the mode or the judge's grade. The metrics are nDCG@10 ([Järvelin & Kekäläinen 2002](https://doi.org/10.1145/582415.582418)) and P@10, with bootstrap confidence intervals ([Efron & Tibshirani 1993](https://doi.org/10.1007/978-1-4899-4541-9)) and paired tests ([Smucker et al. 2007](https://doi.org/10.1145/1321440.1321528)).
+To evaluate, I wrote 30 queries of varying length and ran all three modes. I pooled each mode's top 20, TREC-style ([Voorhees 2000](https://doi.org/10.1016/S0306-4573(00)00010-8)), which gives 1,225 query-document pairs. Interestingly, BM25 and HyDE shared only 0.37 documents per query in their top 20, so they find very different things. An LLM judge with the UMBRELA prompt, graded every pair from 0 to 3. To check the judge, I graded 100 randomly sampled pairs myself without seeing the mode or the judge's grade. The metrics are nDCG@10 ([Järvelin & Kekäläinen 2002](https://doi.org/10.1145/582415.582418)) and P@10, with bootstrap confidence intervals ([Efron & Tibshirani 1993](https://doi.org/10.1007/978-1-4899-4541-9)) and paired tests ([Smucker et al. 2007](https://doi.org/10.1145/1321440.1321528)).
 
 ## 10. Results (0:50)
 

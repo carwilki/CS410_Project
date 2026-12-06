@@ -17,7 +17,6 @@
 \usetikzlibrary{positioning,arrows.meta,fit}
 
 % Visible marker for numbers that are not measured yet.
-\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
 \newcommand{\cmd}[1]{\texttt{#1}}
 
 \title{Describe Your Situation, Find Similar Complaints:\\
@@ -223,16 +222,25 @@ flag that turns off Gemma thinking) live in configuration. Because a Faiss index
 that built it, the bootstrap records the embedder and both the UI and the bootstrap warn on a mismatch.
 
 \paragraph{Deployment.}
-For graders without a 64\,GiB machine, a Docker Compose \citep{docker2026compose} stack (in progress at
-the time of writing) has four services: \cmd{ollama}, a CPU-only Ollama server
+For graders without a 64\,GiB machine, a Docker Compose \citep{docker2026compose} stack has four services: \cmd{ollama}, a CPU-only Ollama server
 \citep{ollama2026,ollama2026openai}; \cmd{models}, a one-shot job that pulls the models; \cmd{assets},
 which downloads a prebuilt 200,000-document sample index (622\,MiB) from a GitHub Release; and
 \cmd{app}, which serves the TUI in the browser on port 8000 via textual-serve \citep{textualserve2026}.
 The sample contains every pooled evaluation document plus a seeded, product-stratified draw, with
 vectors copied from the full index rather than re-embedded. Query embedding uses the same Q4\_K\_M
 nomic-embed GGUF as the index, and \cmd{gemma4:e2b} \citep{gemmateam2026gemma4} replaces E4B as the CPU
-generator. Cold start and query latency on CPU: \todo{measure startup time and per-query latency for
-bm25 / hyde / hybrid in the Docker stack}.
+generator. Ollama serves the identical GGUF that built the index (same sha256 as LM Studio's); Ollama's library
+F16 \cmd{nomic-embed-text} was rejected because its vectors reach only 0.938 cosine against the index
+model's. In a noise test, dense top-10 overlap between two LM Studio HyDE runs was 0.63, but LM Studio
+versus Ollama embedding the same hypothetical documents gave 0.91, so the backend difference is smaller
+than HyDE's own sampling variance \citep{gao2023hyde}. On CPU with \cmd{gemma4:e2b}, BM25 answers in
+about 0.01\,s; HyDE takes a median 11.8\,s (9.1--15.7\,s) and hybrid a median 11.8\,s, with about 23\,s for
+the first query after a model load (E4B: 20--28\,s per HyDE query). A \cmd{hostgpu} profile that points
+at a host LM Studio brings hybrid to about 6.4\,s. With a warm build cache and a fast connection,
+\cmd{docker compose up} reached a running app in 107\,s; a real first run also builds a 3.3\,GB image
+and downloads the index and about 4.7\,GB of models, so 10--30 minutes is realistic. Ollama with E2B
+uses about 4.6\,GiB and each browser tab about 2\,GiB, within Docker's default 8\,GB. The CPU judge
+defaults to \cmd{gemma4:e2b}; the 26B judge used in the evaluation is an opt-in profile.
 
 \section{Evaluation Setup}
 \label{sec:eval}
