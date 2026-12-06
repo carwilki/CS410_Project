@@ -128,7 +128,7 @@ The human pairs are a uniform sample of the pool. So the sampled pairs that fall
 **Decision** (DECISIONS F3): `retrieval.fusion_alpha` changes from 0.1 to **0.5**.
 - 0.5 is the median of the fold choices. It lies inside the plateau and away from the drop at α = 1.
 - With normalized lists, α·s + d ranks documents like a convex combination with lexical weight α/(1+α) = 1/3.
-- Tuning a single convex-combination weight on few queries is the setting that [Bruch et al. 2023](https://arxiv.org/abs/2210.11934) found sample-efficient.
+- Tuning a single convex-combination weight on few queries is the setting that [Bruch et al. 2024](https://arxiv.org/abs/2210.11934) found sample-efficient.
 - The parameterization follows [Ma et al. 2021](https://arxiv.org/abs/2104.05740): α weights BM25, α = 0 means dense only, and missing scores are filled with the list minimum.
 
 **Caveat:** the CV estimate (0.937) does not beat hyde-only, and the 0.5 vs 0.1 gain (+0.004 nDCG@10, p 0.19) is not significant. On this query set, hybrid's value is robustness rather than a measured gain.
@@ -181,7 +181,7 @@ uv run pytest -q
 
 ## References
 
-- Sebastian Bruch, Siyu Gai, Amir Ingber. 2023. An Analysis of Fusion Functions for Hybrid Retrieval. *ACM Transactions on Information Systems* (online 2023-08-18; DOI 10.1145/3596512). https://arxiv.org/abs/2210.11934
+- Sebastian Bruch, Siyu Gai, Amir Ingber. 2024. An Analysis of Fusion Functions for Hybrid Retrieval. *ACM Transactions on Information Systems* 42(1) (online 2023-08-18; DOI 10.1145/3596512). https://arxiv.org/abs/2210.11934
 - Luyu Gao, Xueguang Ma, Jimmy Lin, Jamie Callan. 2023. Precise Zero-Shot Dense Retrieval without Relevance Labels. ACL 2023 (https://aclanthology.org/2023.acl-long.99/). https://arxiv.org/abs/2212.10496
 - Xueguang Ma, Kai Sun, Ronak Pradeep, Jimmy Lin. 2021. A Replication Study of Dense Passage Retriever. arXiv:2104.05740. https://arxiv.org/abs/2104.05740
 - Shivani Upadhyay, Ronak Pradeep, Nandan Thakur, Nick Craswell, Jimmy Lin. 2024. UMBRELA: UMbrela is the (Open-Source Reproduction of the) Bing RELevance Assessor. arXiv:2406.06519. https://arxiv.org/abs/2406.06519

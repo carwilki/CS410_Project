@@ -19,8 +19,8 @@
 % Visible marker for numbers that are not measured yet.
 \newcommand{\cmd}[1]{\texttt{#1}}
 
-\title{Describe Your Situation, Find Similar Complaints:\\
-Zero-Shot HyDE + BM25 Hybrid Search over 3.85M CFPB Complaint Narratives}
+\title{CFPB Complaint Search: Zero-Shot HyDE + BM25 Hybrid Retrieval\\
+over 3.85M Complaint Narratives}
 
 \author{Carson Wilkins \\
   University of Illinois Urbana-Champaign}
@@ -30,7 +30,7 @@ Zero-Shot HyDE + BM25 Hybrid Search over 3.85M CFPB Complaint Narratives}
 
 \begin{abstract}
 Consumers who file a financial complaint usually know their situation but not the vocabulary of the
-products and regulations involved. We build a zero-shot search engine that takes a plain-language
+products and regulations involved. We build CFPB Complaint Search, a zero-shot search engine that takes a plain-language
 description of a situation and returns similar real complaints from the 3,851,415 public narratives
 in the CFPB Consumer Complaint Database. Queries are expanded with HyDE: a small instruction-tuned
 model (Gemma~4 E4B) writes five hypothetical complaint narratives, which are embedded with
@@ -53,13 +53,13 @@ about a debt I already paid off with my old bank'', not ``debt collection: attem
 owed''. Keyword search fails on this vocabulary gap, and supervised dense retrievers need relevance
 labels that do not exist for this collection.
 
-We therefore build a \emph{zero-shot} search engine. Hypothetical Document Embeddings
+We therefore build \emph{CFPB Complaint Search}, a \emph{zero-shot} search engine. Hypothetical Document Embeddings
 \citep[HyDE;][]{gao2023hyde} let a language model write documents that look like the target
 collection, and the retrieval happens in document space. We adapt HyDE to complaint narratives, fuse
 it with BM25 \citep{robertson2009bm25} via Pyserini \citep{lin2021pyserini}, and wrap it in an
 interactive application. Our contributions are:
 (1) a working search application over the full 3.85M-narrative corpus, built entirely from local
-open-weight models;
+open-weight models, with a Docker deployment over a 200k-document sample;
 (2) an evaluation that combines a depth-20 pool, two zero-shot LLM judges, and a judge-free human
 estimate, with an honest account of where the judge-based numbers disagree; and
 (3) a fusion-weight study with cross-validation.
@@ -169,7 +169,7 @@ $\alpha=0.5$, a lexical weight of $1/3$.
   \node[box] (fuse) at (13.2,-0.1) {Normalize +\\fuse, Eqs.~\ref{eq:norm}--\ref{eq:fuse}\\(Pyserini)};
   \node[box] (tui) at (13.2,-2.6) {Textual TUI\\results, \cmd{:open},\\\cmd{:rate}, \cmd{:judge}};
   \node[store] (db) at (9.4,-2.6) {SQLite admin store\\searches, human +\\LLM grades};
-  \node[box] (judge) at (5.6,-2.6) {LLM judge\\Gemma 4 26B-A4B\\(UMBRELA-style)};
+  \node[box] (judge) at (5.6,-2.6) {LLM judge (UMBRELA v8)\\eval: Gemma 4 26B-A4B\\Docker: \cmd{gemma4:e2b}};
   \draw[arr] (q) |- (gen);
   \draw[arr] (q) |- (bm);
   \draw[arr] (gen) -- (emb);
@@ -181,8 +181,9 @@ $\alpha=0.5$, a lexical weight of $1/3$.
   \draw[arr] (judge) -- (db);
   \draw[arr, dashed] (gen) -- (logs);
 \end{tikzpicture}
-\caption{Query path. All model calls go to one OpenAI-compatible provider (LM Studio by default, Ollama in
-the Docker deployment). The query is embedded with the query prefix; the five hypothetical narratives with
+\caption{Query path of CFPB Complaint Search. All model calls go to one OpenAI-compatible provider: Ollama on
+CPU in the deployed Docker stack, LM Studio on a GPU for the full-scale build and the evaluation. The generator
+is Gemma 4 E4B in the evaluation and \cmd{gemma4:e2b} in Docker. The query is embedded with the query prefix; the five hypothetical narratives with
 the document prefix.}
 \label{fig:arch}
 \end{figure*}
@@ -192,7 +193,8 @@ The application is a full-screen Textual \citep{textual2026} terminal UI (Figure
 user types a situation and sees the top results with rank, score, complaint ID, date, product, issue,
 company, company response, and a snippet; \cmd{:mode} switches between bm25, hyde and hybrid, and
 \cmd{:hyde} shows the generated narratives. Indexes load in a background worker after the UI appears
-(about 17\,s on the development machine, an Apple M5 Max with 64\,GiB RAM), and a status bar shows each
+(about 17\,s for the full index on the development machine, an Apple M5 Max with 64\,GiB RAM; about 4\,s
+for the 200k Docker index), and a status bar shows each
 stage live (generation $n/5$, embedding, dense, BM25, fusion) with elapsed time. Moving work off the UI
 thread reduced the worst event-loop stall during a search to 6\,ms. On the full index, BM25 answers in
 about 0.1\,s and hybrid in about 5\,s; HyDE takes 5--13\,s, almost all of it the five generations.
@@ -200,7 +202,8 @@ about 0.1\,s and hybrid in about 5\,s; HyDE takes 5--13\,s, almost all of it the
 \paragraph{Admin grading.}
 Relevance grading is built into the interface rather than left to offline scripts. \cmd{:open N} shows
 a full narrative next to the query; keys 0--3 store a human grade and advance to the next result.
-\cmd{:judge} grades every shown result with the LLM judge, and \cmd{:review} lists past searches with
+\cmd{:judge} grades every shown result with the LLM judge, using the same v8 prompt as the headline
+evaluation (Section~\ref{sec:eval}; \cmd{gemma4:e2b} by default in Docker), and \cmd{:review} lists past searches with
 both kinds of grades. Every search (query, mode, settings, ranked list) and every grade is stored in a
 SQLite database, and every HyDE call writes a JSON log with its prompts, parameters and raw and cleaned
 outputs. The evaluation in Section~\ref{sec:eval} uses the same judge code.
@@ -222,7 +225,7 @@ flag that turns off Gemma thinking) live in configuration. Because a Faiss index
 that built it, the bootstrap records the embedder and both the UI and the bootstrap warn on a mismatch.
 
 \paragraph{Deployment.}
-For graders without a 64\,GiB machine, a Docker Compose \citep{docker2026compose} stack has four services: \cmd{ollama}, a CPU-only Ollama server
+For graders without a 64\,GiB machine, a Docker Compose \citep{docker2026compose} stack is the deployed version. Its default \cmd{cpu} profile has four services: \cmd{ollama}, a CPU-only Ollama server
 \citep{ollama2026,ollama2026openai}; \cmd{models}, a one-shot job that pulls the models; \cmd{assets},
 which downloads a prebuilt 200,000-document sample index (622\,MiB) from a GitHub Release; and
 \cmd{app}, which serves the TUI in the browser on port 8000 via textual-serve \citep{textualserve2026}.
@@ -236,19 +239,27 @@ versus Ollama embedding the same hypothetical documents gave 0.91, so the backen
 than HyDE's own sampling variance \citep{gao2023hyde}. On CPU with \cmd{gemma4:e2b}, BM25 answers in
 about 0.01\,s; HyDE takes a median 11.8\,s (9.1--15.7\,s) and hybrid a median 11.8\,s, with about 23\,s for
 the first query after a model load (E4B: 20--28\,s per HyDE query). A \cmd{hostgpu} profile that points
-at a host LM Studio brings hybrid to about 6.4\,s. With a warm build cache and a fast connection,
+at a GPU model server on the host (for example LM Studio) brings hybrid to about 6.4\,s. With a warm build cache and a fast connection,
 \cmd{docker compose up} reached a running app in 107\,s; a real first run also builds a 3.3\,GB image
 and downloads the index and about 4.7\,GB of models, so 10--30 minutes is realistic. Ollama with E2B
-uses about 4.6\,GiB and each browser tab about 2\,GiB, within Docker's default 8\,GB. The CPU judge
-defaults to \cmd{gemma4:e2b}; the 26B judge used in the evaluation is an opt-in profile.
+uses about 4.6\,GiB and each browser tab about 2\,GiB, so one tab fits a 7.7\,GiB Docker VM (the Docker
+Desktop default on the test machine); E4B or more tabs need 12\,GiB. The CPU judge defaults to
+\cmd{gemma4:e2b}; the 26B judge used in the evaluation is the opt-in \cmd{judge26b} profile
+(\cmd{gemma4:26b-a4b}).
 
 \section{Evaluation Setup}
 \label{sec:eval}
 
+\paragraph{Models and index.}
+All reported experiments ran on the full 3,851,415-document index with models served by LM Studio on a
+GPU: \cmd{google/gemma-4-e4b} as HyDE generator and \cmd{google/gemma-4-26b-a4b} as judge. The Docker
+configuration (\cmd{gemma4:e2b}, 200k sample) was not evaluated separately.
+
 \paragraph{Queries and pool.}
 We wrote 30 queries in consumer language covering the product and issue distribution (11 short, 12
 medium, 7 long). Each mode produced a top-100 run; one HyDE generation per query was shared by hyde and
-hybrid ($\alpha=0.1$) and logged. Following TREC-style depth pooling, the union of each mode's top 20
+hybrid and logged. Hybrid used $\alpha=0.1$, Pyserini's default at the time; the deployed default
+$\alpha=0.5$ was chosen afterwards (Section~\ref{sec:alpha}). Following TREC-style depth pooling, the union of each mode's top 20
 gives 1,225 query--document pairs (39--59 per query, mean 40.8). BM25 and HyDE share only 0.37 documents
 per query in their top 20: they find almost disjoint result sets.
 
@@ -391,7 +402,7 @@ dense-only (Table~\ref{tab:alpha}). No $\alpha$ on the plateau beats dense-only.
 
 \begin{table}[t]
 \centering\small
-\setlength{\tabcolsep}{4pt}
+\setlength{\tabcolsep}{3pt}
 \begin{tabular}{@{}lccc@{}}
 \toprule
  & nDCG@10 & $p$ vs.\ hyde & $p$ vs.\ bm25 \\
@@ -451,7 +462,7 @@ generator (E2B) and a 200k-document sample, neither of which we evaluated.
 
 \section{Conclusion}
 
-HyDE transfers well to a domain where users describe situations rather than issue labels. With a 4B
+CFPB Complaint Search shows that HyDE transfers well to a domain where users describe situations rather than issue labels. With a 4B
 generator and an off-the-shelf embedder, no training data, and an exact search over 3.85M narratives, it
 raises the estimated share of relevant top-20 results from 0.51 to 0.89 relative to BM25 by human
 grades. Normalized score fusion with BM25 neither helps nor hurts measurably on our queries; we keep it
@@ -462,7 +473,9 @@ decisive.
 
 \paragraph{Reproducibility.}
 Code, configuration, queries, runs, qrels, human grades, and evaluation scripts are at
-\url{https://github.com/carwilki/CS410_Project}. \cmd{main.py bootstrap} rebuilds all indexes from the
+\url{https://github.com/carwilki/CS410_Project}. The README's ``Quick start for evaluators (Docker)''
+starts the deployed stack with \cmd{docker compose up} and serves it at \url{http://localhost:8000};
+its appendix covers the full-scale native build. \cmd{main.py bootstrap} rebuilds all indexes from the
 CFPB export; \cmd{eval/RESULTS.md} lists the commands that regenerate every number in this paper, and
 \cmd{docs/DECISIONS.md} records each design choice with its source.
 

@@ -21,3 +21,4 @@ logs/
 .query_history
 .DS_Store
 .claude/
+~$*

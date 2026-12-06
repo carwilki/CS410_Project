@@ -1,4 +1,4 @@
-# Tutorial video script: CFPB HyDE Search
+# Tutorial video script: CFPB Complaint Search (Zero-Shot HyDE + BM25 Hybrid Retrieval)
 
 Deck: `presentation/CFPB_HyDE_Search.pptx` (13 slides). Target length: about 9 min 45 s. Docker timings are measured (docs/DEPLOY.md, DECISIONS DP7–DP9).
 
@@ -23,7 +23,7 @@ Deck: `presentation/CFPB_HyDE_Search.pptx` (13 slides). Target length: about 9 m
 
 ## 1. Title (0:20)
 
-Hi, this is my CS410 project: zero-shot semantic search over 3.85 million consumer complaint narratives from the CFPB. You describe your situation in plain language, and the system finds real complaints that describe the same situation. I'll show how to run and use it, then how it works and how well it works.
+Hi, this is my CS410 project, CFPB Complaint Search: zero-shot HyDE plus BM25 hybrid retrieval over 3.85 million consumer complaint narratives from the CFPB. You describe your situation in plain language, and the system finds real complaints that describe the same situation. I'll show how to run and use it, then how it works and how well it works.
 
 ## 2. Same problem, very different words (0:40)
 
@@ -73,7 +73,7 @@ Back to the slides.
 
 ## 9. Evaluation setup (0:40)
 
-To evaluate, I wrote 30 queries of varying length and ran all three modes. I pooled each mode's top 20, TREC-style ([Voorhees 2000](https://doi.org/10.1016/S0306-4573(00)00010-8)), which gives 1,225 query-document pairs. Interestingly, BM25 and HyDE shared only 0.37 documents per query in their top 20, so they find very different things. An LLM judge with the UMBRELA prompt, graded every pair from 0 to 3. To check the judge, I graded 100 randomly sampled pairs myself without seeing the mode or the judge's grade. The metrics are nDCG@10 ([Järvelin & Kekäläinen 2002](https://doi.org/10.1145/582415.582418)) and P@10, with bootstrap confidence intervals ([Efron & Tibshirani 1993](https://doi.org/10.1007/978-1-4899-4541-9)) and paired tests ([Smucker et al. 2007](https://doi.org/10.1145/1321440.1321528)).
+To evaluate, I wrote 30 queries of varying length and ran all three modes. I pooled each mode's top 20, TREC-style ([Voorhees 2000](https://doi.org/10.1016/S0306-4573(00)00010-8)), which gives 1,225 query-document pairs. Interestingly, BM25 and HyDE shared only 0.37 documents per query in their top 20, so they find very different things. An LLM judge, Gemma 4 26B with the UMBRELA prompt reworded to "describes the same situation" (the v8 prompt), graded every pair from 0 to 3. The runs used the old hybrid α of 0.1. To check the judge, I graded 100 randomly sampled pairs myself without seeing the mode or the judge's grade. The metrics are nDCG@10 ([Järvelin & Kekäläinen 2002](https://doi.org/10.1145/582415.582418)) and P@10, with bootstrap confidence intervals ([Efron & Tibshirani 1993](https://doi.org/10.1007/978-1-4899-4541-9)) and paired tests ([Smucker et al. 2007](https://doi.org/10.1145/1321440.1321528)).
 
 ## 10. Results (0:50)
 

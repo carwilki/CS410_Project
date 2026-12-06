@@ -1,4 +1,4 @@
-# CFPB complaint search: HyDE + BM25 hybrid retrieval
+# CFPB Complaint Search: Zero-Shot HyDE + BM25 Hybrid Retrieval
 
 Zero-shot semantic search over the CFPB Consumer Complaint Database ([CFPB 2026](https://www.consumerfinance.gov/data-research/consumer-complaints/)): 3,851,415 complaint narratives in the full build, or a 200,000-document sample for the Docker demo. You describe your situation in plain language and get back the most similar real complaints. Retrieval uses HyDE ([Gao et al. 2023](https://aclanthology.org/2023.acl-long.99/)): a local LLM writes five hypothetical complaints, which are embedded and averaged into a query vector. This dense search is fused with BM25 through Pyserini ([Lin et al. 2021](https://doi.org/10.1145/3404835.3463238)). No training data or relevance labels are needed. On 30 evaluation queries, HyDE raises the share of top-20 results that a human grader judged to describe the same situation from 0.51 (BM25) to 0.89 (human P@20; see [Evaluation results](#4-evaluation-results)).
 
@@ -413,7 +413,7 @@ You can also run `:bootstrap` inside the TUI. The status bar shows each step's p
 
 1. **Preflight:** checks for data zips, JDK 21+, a reachable provider, and that the configured models are listed at `GET /models`.
 2. **Corpus:** narratives and metadata go to `artifacts/corpus.parquet` and a Pyserini JsonCollection (`scripts/build_corpus.py`, about 2 min). The nomic tokenizer is downloaded from the Hugging Face hub for token counts.
-3. **BM25:** a Lucene index ([Apache Lucene](https://lucene.apache.org/)) in `indexes/bm25` (`pyserini.index.lucene`, all cores, about 30 s).
+3. **BM25:** a Lucene index ([Apache Lucene](https://lucene.apache.org/)) in `indexes/bm25` (`pyserini.index.lucene`, 16 threads, about 22 s; DECISIONS B1).
 4. **Embeddings:** `scripts/embed_corpus.py` writes checkpoints every 4,096 docs and can be resumed. With LM Studio, the extra embedder instances in `embedding.index_instances` are loaded via `lms load` for throughput.
 5. **Faiss:** `indexes/faiss_nomic768/{index,docid}`.
 
