@@ -13,22 +13,23 @@ Zero-shot semantic search over the CFPB Consumer Complaint Database ([CFPB 2026]
 2. [Using the app](#2-using-the-app)
 3. [How it works (implementation)](#3-how-it-works-implementation)
 4. [Evaluation results](#4-evaluation-results)
-5. [Native install (full 3.85M index, LM Studio)](#5-native-install-full-385m-index-lm-studio)
-6. [Tests, configuration and repo layout](#6-tests-configuration-and-repo-layout)
-7. [References](#references)
+5. [Tests, configuration and repo layout](#5-tests-configuration-and-repo-layout)
+6. [References](#references)
+7. [Appendix: full-scale native build (developer, optional)](#appendix-full-scale-native-build-developer-optional)
 
 ---
 
 ## 1. Quick start for evaluators (Docker)
 
-The Docker deployment ([Docker Compose](https://docs.docker.com/compose/)) runs everything on CPU with no GPU, Java or Python setup. It downloads a prebuilt 200k-document index, so nothing has to be built locally. The app is the same Textual TUI as the native install, served in your browser through [textual-serve](https://github.com/Textualize/textual-serve).
+The Docker deployment ([Docker Compose](https://docs.docker.com/compose/)) runs everything on CPU with no GPU, Java or Python setup. It downloads a prebuilt 200k-document index, so nothing has to be built locally. Models are served by [Ollama](https://ollama.com/) inside the stack. The app is a Textual TUI, served in your browser through [textual-serve](https://github.com/Textualize/textual-serve).
 
 ### Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with the Compose plugin).
-- In Docker Desktop, open **Settings → Resources** and give Docker about **8 GB of memory**. The default of 2–4 GB is not enough to run the generator model and the indexes together.
-- About **15 GB of free disk** for the images, models and index volume.
-- An internet connection for the first start (the models and the 622 MiB index are downloaded once).
+- Memory for Docker (Docker Desktop: **Settings → Resources**): Ollama with `gemma4:e2b` uses about 4.6 GiB and each open browser tab about 2 GiB. A Docker VM of about 7.7 GiB (the Docker Desktop default on the test machine) runs **one tab at a time**. For more tabs or the `gemma4:e4b` generator, give Docker **12 GiB or more**.
+- About **12 GB of free disk** for the app image (3.3 GB), the Ollama image, `gemma4:e2b` (4.6 GB) and the index volume (622 MiB download, 737 MB extracted).
+- An internet connection for the first start (the models and the index are downloaded once).
+- No data download: the Docker path uses the prebuilt index and needs no CFPB files.
 
 ### Steps
 
@@ -43,50 +44,64 @@ The Docker deployment ([Docker Compose](https://docs.docker.com/compose/)) runs 
 
 ### What happens on first start
 
-| Service <!-- TBD: confirm service names after merge --> | Role |
+`.env` sets `COMPOSE_PROFILES=cpu`, so a plain `docker compose up` starts these services ([Compose profiles](https://docs.docker.com/compose/how-tos/profiles/)):
+
+| Service | Role |
 |---|---|
-| `ollama` | Model server ([Ollama](https://ollama.com/)), CPU only. Serves an OpenAI-compatible API ([Ollama docs](https://docs.ollama.com/api/openai-compatibility)). |
-| `models` | One-shot. Pulls `gemma4:e2b` (the HyDE generator) and creates the nomic-embed-text v1.5 Q4_K_M embedder from the GGUF that matches the index. |
-| `assets` | One-shot. Downloads the prebuilt 200k-document index (622 MiB) from the [v1.0 GitHub Release](https://github.com/carwilki/CS410_Project/releases/tag/v1.0), verifies its sha256, and extracts it into a Docker volume. |
-| `app` | The web TUI on port 8000. Starts after `models` and `assets` have completed. |
+| `ollama` | Model server ([Ollama](https://ollama.com/)), CPU only, models in volume `cfpb_ollama_models`. Serves an OpenAI-compatible API ([Ollama docs](https://docs.ollama.com/api/openai-compatibility)). |
+| `models` | One-shot. Downloads the nomic-embed-text v1.5 Q4_K_M GGUF that built the index, checks its sha256 and creates the embedder in Ollama, then pulls `gemma4:e2b` (HyDE generator and LLM judge). |
+| `assets` | One-shot (`main.py bootstrap --fetch`). Downloads the prebuilt 200k-document index (622 MiB) from the [v1.0 GitHub Release](https://github.com/carwilki/CS410_Project/releases/tag/v1.0), verifies its sha256 and document counts, and installs it into volume `cfpb_data`. |
+| `app` | The web TUI on port 8000. Starts after `models` and `assets` have completed successfully. Ratings, HyDE logs and logs go to volume `cfpb_state`. |
 
-The first start takes about <!-- TBD: first-start time --> minutes, mostly for downloading the models and the index. Later starts reuse the volumes and take <!-- TBD --> seconds. On CPU, a bm25 search returns almost instantly. A hyde or hybrid search takes about <!-- TBD: per-query latency on CPU --> seconds, because five hypothetical documents must be generated first. The status bar shows each stage while it runs.
+The other profiles swap in `models-judge26b` / `app-judge26b` or `app-hostgpu` (see below).
 
-The Docker generator is `gemma4:e2b`, smaller than the `google/gemma-4-e4b` used in the native build and the evaluation, so that it runs on CPU. The embedder is the same nomic-embed-text v1.5 model that built the index; the query vectors must come from the embedder that built the index (see [Provider abstraction](#provider-abstraction)).
+**First start.** Measured from a fresh clone with a warm Docker build cache and a fast connection: 107 s from `docker compose up` until `app` started (DECISIONS DP9). Without a build cache, expect roughly 10–30 minutes, depending mostly on your connection: building the 3.3 GB app image, pulling `gemma4:e2b` (4.6 GB) and the Ollama image, and downloading the 622 MiB index. **Later starts** skip all downloads: the one-shots only confirm that the models and index are present. Each browser tab then loads the index in about 4 s.
+
+**Search speed on CPU** (gemma4:e2b, 5 evaluation queries, DP9): bm25 about 0.01 s; hyde median 11.8 s (9.1–15.7 s); hybrid median 11.8 s (8.2–16.9 s). The first HyDE search after the model loads takes about 23 s. HyDE is slow on CPU because five hypothetical documents must be generated first. The status bar shows each stage while it runs. With `CFPB_GENERATOR=gemma4:e4b`, a HyDE search takes 20–28 s (DP7).
+
+The Docker generator and judge are `gemma4:e2b`, a small Gemma 4 model that runs on CPU (the evaluation used larger models; see [Evaluation results](#4-evaluation-results)). The embedder is nomic-embed-text v1.5 Q4_K_M, the same weights that built the index; the query vectors must come from the embedder that built the index (see [Provider abstraction](#provider-abstraction)).
 
 ### Check that the sample is loaded
 
-- The status bar above the input shows the index loading and then says it is ready.
-- Type `:bootstrap check` in the TUI. It reports each build step (corpus, BM25, Faiss) and their document counts. All steps should be done, with 200,000 documents. <!-- TBD: confirm exact :bootstrap check output in Docker -->
+- The status bar above the input shows the index loading and then "Ready: 200,000 complaints indexed".
+- Type `:bootstrap check` in the TUI. It runs the preflight (0 data zips, which is expected in Docker; the Java version; whether the embedder, generator and judge are listed by Ollama), then lists the build steps `corpus`, `bm25`, `embed` and `faiss`. All four should be `done`, followed by `READY`. The document counts are checked when `assets` installs the index; `docker compose logs assets` shows them (200,000 in each index).
 - A bm25 query (`:mode bm25`, then any query) needs no model, so it is a fast way to confirm the index works.
+- Without a browser: `docker compose exec app python docker/smoke_ws.py` runs one hybrid search and exits 0 on success.
 
 ### Stop, restart, reset
 
 ```bash
-docker compose down          # stop (keeps models and index volumes)
+docker compose down          # stop (keeps the volumes)
 docker compose up            # restart; no re-download
-docker compose down -v       # reset: also deletes the volumes (models + index are re-downloaded next time)
+docker compose down -v       # reset: deletes the volumes, including models, index and your ratings
 ```
 
 ### Optional profiles and overrides
 
 | Profile | Effect |
 |---|---|
-| `--profile judge26b` | Also pulls `gemma4:26b-a4b` as the LLM relevance judge for `:judge` (opt-in; large download and needs more RAM). |
-| `--profile hostgpu` | Use an LM Studio or Ollama server running on the host (reached at `host.docker.internal`) for GPU speed instead of the CPU `ollama` container. |
+| `cpu` (default) | Ollama in Docker on CPU, `gemma4:e2b` as generator and judge. |
+| `judge26b` | As `cpu`, but the `:judge` model is `gemma4:26b-a4b` (about 18 GB download; needs a much larger memory allowance). |
+| `hostgpu` | No Ollama container. The app uses an OpenAI-compatible GPU model server on the host, at `http://host.docker.internal:1234/v1` by default. A hybrid search took about 6.4 s with a host GPU (DP8). Developer option; see the [Appendix](#appendix-full-scale-native-build-developer-optional). |
 
-Example: `docker compose --profile hostgpu up`.
+Example: `docker compose --profile hostgpu up`. A `--profile` flag replaces the `.env` default.
 
-Environment variables (set in the shell or a `.env` file next to `docker-compose.yml`):
+Environment variables (set in the shell or in `.env`; full list with defaults in [`docs/DEPLOY.md`](docs/DEPLOY.md)):
 
-| Variable | Overrides |
-|---|---|
-| `CFPB_PROVIDER_URL` | OpenAI-compatible base URL of the model server (`provider.base_url`) |
-| `CFPB_GENERATOR` | HyDE generator model id (`models.generator`) |
-| `CFPB_EMBEDDER` | embedder model id (`models.embedder`); must match the index |
-| `CFPB_JUDGE` | LLM judge model id (`models.judge`) |
-| `CFPB_DATA_ROOT` | where the app looks for `artifacts/` and `indexes/` |
-| `CFPB_ASSET_URL` | URL of the prebuilt index archive downloaded by `assets` |
+| Variable | Default | Effect |
+|---|---|---|
+| `COMPOSE_PROFILES` | `cpu` (in `.env`) | profile to start |
+| `CFPB_GENERATOR` | `gemma4:e2b` | HyDE generator; `gemma4:e4b` needs 12 GiB or more for Docker |
+| `CFPB_JUDGE` | `gemma4:e2b` | LLM judge for `:judge` |
+| `CFPB_EMBEDDER` | preset | `hostgpu` only: query embedder id; must serve the index's weights |
+| `CFPB_PROVIDER_NAME` / `CFPB_PROVIDER_URL` | see [`docs/DEPLOY.md`](docs/DEPLOY.md) | `hostgpu` only: the host's OpenAI-compatible server (the `cpu` profile always uses Ollama at `http://ollama:11434/v1`) |
+| `CFPB_PORT` | `8000` | host port of the web TUI |
+| `CFPB_ASSET_URL` / `CFPB_ASSET_DIR` | GitHub release v1.0 / `./docker/no-asset` | index archive to fetch, and a host dir mounted at `/asset` for a local archive |
+| `OLLAMA_NUM_PARALLEL` | `5` | parallel requests per model (HyDE sends 5 at once) |
+| `OLLAMA_CONTEXT_LENGTH` | `2048` | per-request context; the 4096 default got the runner OOM-killed (DP9) |
+| `CFPB_EXTRA_MODELS` | empty | comma-separated extra Ollama models for `models` to pull |
+
+Known issue: occasionally a tab's process keeps running after the tab is closed and holds about 2 GiB; `docker compose restart app` frees it (DP9).
 
 Troubleshooting (out-of-memory, port conflicts, slow first start, host GPU): [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
@@ -103,7 +118,7 @@ Troubleshooting (out-of-memory, port conflicts, slow first start, host GPU): [`d
 5. Type `:hyde` to see the five hypothetical complaints the generator wrote for your query. This shows what the dense search actually matched against.
 6. Switch to `:mode bm25` and repeat the query to compare with keyword search.
 
-The UI opens immediately and loads the indexes in the background (about 17 s for the full 3.85M index). Searches typed before loading finishes wait for it. The input stays usable during a search, so `:open` and `:rate` still work; a second search while one is running is refused with a notice.
+The UI opens immediately and loads the indexes in the background (about 4 s for the 200k Docker index). Searches typed before loading finishes wait for it. The input stays usable during a search, so `:open` and `:rate` still work; a second search while one is running is refused with a notice.
 
 ### Commands
 
@@ -115,9 +130,9 @@ The UI opens immediately and loads the indexes in the background (about 17 s for
 | `:mode bm25\|hyde\|hybrid` | switch retrieval mode (default hybrid, normalized fusion, α 0.5) |
 | `:k N` | set top-n, 1-1000 (default 10) |
 | `:rate N G` | admin: grade result N of the last query, G = 0 not relevant, 1 related but a different situation, 2 similar situation, 3 same situation |
-| `:judge` | admin: grade every result of the last query with the LLM judge (UMBRELA prompt, v8 wording); grades are shown next to each result |
+| `:judge` | admin: grade every result of the last query with the LLM judge (`gemma4:e2b` by default; UMBRELA prompt, v8 wording); grades are shown next to each result |
 | `:review` | admin: saved searches with their human and LLM ratings |
-| `:bootstrap` / `:bootstrap check` / `:bootstrap stop` | setup: build missing indexes from `data/` (resumable), report status, or stop |
+| `:bootstrap check` | setup: report whether the index is installed and the models are available (`:bootstrap` / `:bootstrap stop` build from raw data; see the Appendix) |
 | Ctrl+S | settings: mode, top-n, fusion alpha, fusion normalization (this session) |
 | `:help` | command summary |
 | `exit`, Ctrl+Q | quit |
@@ -137,7 +152,7 @@ The UI opens immediately and loads the indexes in the background (about 17 s for
 
 ### Admin functions
 
-- **`:judge`** sends each (query, result) pair of the last search to the judge model with the UMBRELA zero-shot prompt ([Upadhyay et al. 2024](https://arxiv.org/abs/2406.06519)), with its level wording changed from "answers the query" to "describes the same situation" (DECISIONS V8). It uses `admin.judge_workers` concurrent requests, and the grades appear next to each result. With the Docker stack this needs the `judge26b` profile or a host provider.
+- **`:judge`** sends each (query, result) pair of the last search to the judge model with the UMBRELA zero-shot prompt ([Upadhyay et al. 2024](https://arxiv.org/abs/2406.06519)), with its level wording changed from "answers the query" to "describes the same situation" (DECISIONS V8). It uses `admin.judge_workers` concurrent requests, and the grades appear next to each result. The judge is `gemma4:e2b` by default; `--profile judge26b` uses the larger `gemma4:26b-a4b`, closer to the judge used in the evaluation.
 - **`:review`** lists saved searches with their human and LLM grades side by side, so you can see where the judge and a person disagree.
 - **Ctrl+S** changes mode, top-n, the fusion weight α and min-max normalization for the session. This lets you see how the fused ranking moves between BM25 and dense.
 
@@ -167,7 +182,7 @@ flowchart LR
     U[User query] --> TUI["TUI (cfpb_hyde/tui.py)<br/>terminal or browser via textual-serve"]
     TUI --> R["Retriever (search.py)"]
     R -->|hyde / hybrid| H["HyDE (hyde.py)"]
-    H -->|5 x /chat/completions| P["Provider (provider.py)<br/>LM Studio / Ollama / any OpenAI-compatible"]
+    H -->|5 x /chat/completions| P["Provider (provider.py)<br/>Ollama (OpenAI-compatible API)"]
     H -->|/embeddings: query + 5 docs| P
     H --> E["Eq. 3 mean vector (embed.py)"]
     E --> F[("Faiss IndexFlatIP<br/>indexes/faiss_nomic768")]
@@ -181,14 +196,14 @@ flowchart LR
     TUI -->|:judge| J["UMBRELA judge (eval/umbrela.py)"] --> P
 ```
 
-Offline, `cfpb_hyde/bootstrap.py` builds the three stores on the right from the CFPB export: `corpus.parquet`, the Lucene index and the Faiss index.
+The three stores on the right (`corpus.parquet`, the Lucene index and the Faiss index) come prebuilt: the `assets` service downloads them, verifies them and installs them (`main.py bootstrap --fetch`). How they were built from the CFPB export is in the [Appendix](#appendix-full-scale-native-build-developer-optional).
 
 ### HyDE pipeline
 
 HyDE ([Gao et al. 2023](https://aclanthology.org/2023.acl-long.99/); [code](https://github.com/texttron/hyde)) replaces a trained query encoder with generation. An instruction-following LLM writes documents that *would* answer the query, and an unsupervised embedder maps them into the document space. The generated documents may contain made-up details; the embedding keeps the situation and drops the specifics. The steps for each query (`cfpb_hyde/hyde.py`) are:
 
-1. **Generate N = 5 hypothetical complaints** with `google/gemma-4-e4b` ([Gemma Team 2026](https://arxiv.org/abs/2607.02770)). The user prompt follows the shape of HyDE's templates: `Please write a consumer complaint narrative, in the style of a CFPB submission, describing the situation.\nSituation: {query}\nNarrative:`. A system turn restricts the style to first-person prose without headings or placeholders, because Gemma otherwise writes form letters. Settings: temperature 0.7, top_p 1.0, max_tokens 512, and reasoning turned off with `reasoning_effort: "none"` (DECISIONS R5). The five requests are sent concurrently, because LM Studio ignores `n`. Any leaked thinking blocks are stripped (`reasoning.py`).
-2. **Embed** the query and the five documents with nomic-embed-text-v1.5 ([Nussbaum et al. 2025](https://openreview.net/forum?id=IPmzyQSiQE)), 768 dimensions. The model is trained with task prefixes ([model card](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5)): the query gets `search_query: `, and the hypothetical documents get `search_document: `, the same prefix used when indexing the corpus.
+1. **Generate N = 5 hypothetical complaints** with Gemma 4 ([Gemma Team 2026](https://arxiv.org/abs/2607.02770)), `gemma4:e2b` in Docker. The user prompt follows the shape of HyDE's templates: `Please write a consumer complaint narrative, in the style of a CFPB submission, describing the situation.\nSituation: {query}\nNarrative:`. A system turn restricts the style to first-person prose without headings or placeholders, because Gemma otherwise writes form letters. Settings: temperature 0.7, top_p 1.0, max_tokens 512, and reasoning turned off with `reasoning_effort: "none"` (DECISIONS R5). The five documents are five concurrent requests rather than one request with `n` = 5; Ollama serves them in parallel (`OLLAMA_NUM_PARALLEL=5`). Any leaked thinking blocks are stripped (`reasoning.py`).
+2. **Embed** the query and the five documents with nomic-embed-text-v1.5 ([Nussbaum et al. 2025](https://openreview.net/forum?id=IPmzyQSiQE)), 768 dimensions; Ollama serves the Q4_K_M GGUF as `nomic-embed-v1.5-q4`. The model is trained with task prefixes ([model card](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5)): the query gets `search_query: `, and the hypothetical documents get `search_document: `, the same prefix used when indexing the corpus.
 3. **Average** them (Gao et al. 2023, Eq. 3), including the query itself:
 
    $$\hat{v}_q = \frac{1}{N+1}\Big(f(q) + \sum_{i=1}^{N} f(\hat{d}_i)\Big)$$
@@ -259,7 +274,17 @@ For each search, the retriever returns docids and scores, and the TUI joins them
 
 ### Provider abstraction
 
-All model calls go through `cfpb_hyde/provider.py`, which speaks the OpenAI-compatible API: `GET /models`, `POST /chat/completions` and `POST /embeddings`. Any server that provides these works: LM Studio ([LM Studio](https://lmstudio.ai/); [chat API](https://lmstudio.ai/docs/developer/openai-compat/chat-completions), [embeddings API](https://lmstudio.ai/docs/developer/openai-compat/embeddings)), Ollama (used by Docker), llama.cpp server or vLLM. The `provider:` block in `config.yaml` sets the base URL, an optional API-key environment variable, a timeout, and `chat_extra`, which holds provider-specific request fields added to every chat request. Model ids are set under `models:`. `name: lmstudio` turns on LM Studio extras: bootstrap loads extra embedder instances with `lms load` to speed up indexing.
+All model calls go through `cfpb_hyde/provider.py`, which speaks the OpenAI-compatible API: `GET /models`, `POST /chat/completions` and `POST /embeddings`. In Docker the server is Ollama ([OpenAI compatibility](https://docs.ollama.com/api/openai-compatibility)), but any server that provides these endpoints works (for example llama.cpp server or vLLM). The compose file selects the server and models with environment variables:
+
+```yaml
+# docker-compose.yml, service app
+CFPB_PROVIDER_NAME: ollama                    # applies provider.presets.ollama from config.yaml
+CFPB_PROVIDER_URL: http://ollama:11434/v1
+CFPB_GENERATOR: ${CFPB_GENERATOR:-gemma4:e2b}
+CFPB_JUDGE: ${CFPB_JUDGE:-gemma4:e2b}
+```
+
+The `ollama` preset in `config.yaml` also sets the embedder (`nomic-embed-v1.5-q4`) and `chat_extra: {reasoning_effort: "none"}`, which turns off Gemma 4 thinking (DECISIONS DP2). To use another OpenAI-compatible server, set `CFPB_PROVIDER_URL` and the `CFPB_GENERATOR` / `CFPB_EMBEDDER` / `CFPB_JUDGE` ids as that server lists them at `GET /models` (the `hostgpu` profile does this for a server on the host).
 
 The generator and judge can be swapped freely. **The embedder cannot:** the Faiss index belongs to the model that built it, so query vectors from a different model, or different weights, would not match. The TUI and `bootstrap --check` warn about a mismatch. The Docker stack therefore builds its embedder from the GGUF that matches the released index.
 
@@ -267,7 +292,7 @@ The generator and judge can be swapped freely. **The embedder cannot:** the Fais
 
 ## 4. Evaluation results
 
-Full write-up, method and reproduction commands: [`eval/RESULTS.md`](eval/RESULTS.md). The numbers below are for the full 3.85M-document index with the `google/gemma-4-e4b` generator. The Docker sample (200k docs, `gemma4:e2b`) was not evaluated separately, so its results will differ.
+Full write-up, method and reproduction commands: [`eval/RESULTS.md`](eval/RESULTS.md). The reported experiments used `google/gemma-4-e4b` as generator and the 26B `google/gemma-4-26b-a4b` as judge, served by LM Studio on a GPU, on the full 3.85M-document index. The Docker sample (200k docs, `gemma4:e2b`) was not evaluated separately, so its results will differ.
 
 **Setup:** 30 hand-written queries; top-20 pooling of the three modes (1,225 pairs); LLM judge `google/gemma-4-26b-a4b` with UMBRELA-based v8 prompt ([Upadhyay et al. 2024](https://arxiv.org/abs/2406.06519); [Thomas et al. 2024](https://doi.org/10.1145/3626772.3657707)); 100 blind human grades (author); trec_eval metrics ([trec_eval](https://github.com/usnistgov/trec_eval); nDCG from [Järvelin and Kekäläinen 2002](https://doi.org/10.1145/582415.582418)); 95% bootstrap CIs over queries ([Efron and Tibshirani 1993](https://doi.org/10.1007/978-1-4899-4541-9)); paired t-test and Wilcoxon ([Smucker et al. 2007](https://doi.org/10.1145/1321440.1321528)).
 
@@ -292,92 +317,7 @@ Full write-up, method and reproduction commands: [`eval/RESULTS.md`](eval/RESULT
 
 ---
 
-## 5. Native install (full 3.85M index, LM Studio)
-
-This is the full build used for the paper: all 3,851,415 narratives, GPU models in LM Studio.
-
-### Get the data
-
-Download the CFPB complaint data from the [Consumer Complaint Database page](https://www.consumerfinance.gov/data-research/consumer-complaints/). The full CSV export is at https://files.consumerfinance.gov/ccdb/complaints.csv.zip. The original build used the `CCDB_Export_*.zip` export files (one CSV per zip), which `scripts/build_corpus.py` reads from `./data`. Put the zip file(s) in `data/`. Only complaints with a consumer narrative are indexed.
-
-### Requirements
-
-| Requirement | Version used | Notes |
-|---|---|---|
-| Python | 3.12 | via [uv](https://docs.astral.sh/uv/) |
-| Java (JDK) | 21 | required by Pyserini 2.4.0 (`java -version`) |
-| Model provider | LM Studio, server on `http://localhost:1234` | any OpenAI-compatible server, see below |
-| RAM | 64 GB used | Faiss index about 11 GiB + metadata about 4 GB |
-| Disk | about 35 GB | corpus, BM25, embedding chunks, Faiss |
-
-### Setup and bootstrap
-
-```bash
-uv sync
-# put the CFPB zip file(s) in ./data
-uv run python main.py bootstrap --check   # preflight: data, Java, provider, models; lists missing steps
-uv run python main.py bootstrap           # builds whatever is missing (about 4-5 h for the full data)
-uv run python main.py                     # run the TUI
-```
-
-You can also run `:bootstrap` inside the TUI. The status bar shows each step's progress, and the full output goes to the log panel (Ctrl+G). The bootstrap steps are:
-
-1. **Preflight:** checks for data zips, JDK 21+, a reachable provider, and that the configured models are listed at `GET /models`.
-2. **Corpus:** narratives and metadata go to `artifacts/corpus.parquet` and a Pyserini JsonCollection (`scripts/build_corpus.py`, about 2 min). The nomic tokenizer is downloaded from the Hugging Face hub for token counts.
-3. **BM25:** a Lucene index ([Apache Lucene](https://lucene.apache.org/)) in `indexes/bm25` (`pyserini.index.lucene`, all cores, about 30 s).
-4. **Embeddings:** `scripts/embed_corpus.py` writes checkpoints every 4,096 docs and can be resumed. With LM Studio, the extra embedder instances in `embedding.index_instances` are loaded via `lms load` for throughput.
-5. **Faiss:** `indexes/faiss_nomic768/{index,docid}`.
-
-Each step is verified (row counts, Lucene doc count, chunk count, vector count) before it is marked done in `artifacts/bootstrap_state.json`. Rerunning skips finished steps and resumes embedding. New or changed zips in `data/` invalidate all steps. Outputs from an earlier manual build are verified and reused. Stop with Ctrl+C (or `:bootstrap stop`) at any point.
-
-### Model provider
-
-`config.yaml` → `provider:` selects the server. LM Studio is the default. Any OpenAI-compatible server that serves `/models`, `/chat/completions` and `/embeddings` can be used:
-
-```yaml
-provider:
-  name: lmstudio                 # anything else = generic OpenAI-compatible (no `lms` extras)
-  base_url: http://localhost:1234/v1
-  api_key_env: null              # env var with a bearer token, if the server needs one
-  chat_extra: {reasoning_effort: "none"}   # extra request fields; provider-specific
-models:                          # ids exactly as the provider lists them at GET /models
-  generator: google/gemma-4-e4b
-  embedder: text-embedding-nomic-embed-text-v1.5
-  judge: google/gemma-4-26b-a4b
-```
-
-Models used with LM Studio:
-- `google/gemma-4-e4b` ([model card](https://huggingface.co/google/gemma-4-E4B-it)): generates the hypothetical documents
-- `text-embedding-nomic-embed-text-v1.5`: embedder, context 2048
-- `google/gemma-4-26b-a4b` ([model card](https://huggingface.co/google/gemma-4-26B-A4B-it)): relevance judge for `:judge`
-
-**The Faiss index belongs to the embedder that built it.** You can switch the generator or judge freely. If you switch the embedder, the query vectors no longer match the index unless it is the same model with the same weights. The TUI and `bootstrap --check` warn about this. To re-embed, delete `artifacts/embed_work` and `indexes/faiss_nomic768`, then rerun bootstrap. `reasoning_effort: "none"` is how LM Studio turns off Gemma thinking (DECISIONS R5; [Gemma prompt formatting](https://gemma.ai/get-started/prompt-formatting/)). Remove it for servers that reject unknown fields.
-
-### Manual build steps (what bootstrap runs)
-
-```bash
-uv run python -m scripts.build_corpus
-uv run python -m pyserini.index.lucene --collection JsonCollection \
-  --input artifacts/json_collection --index indexes/bm25 \
-  --generator DefaultLuceneDocumentGenerator --threads 16
-for i in 2 3 4; do lms load text-embedding-nomic-embed-text-v1.5 --identifier nomic-$i -c 2048 --gpu max -y; done
-uv run python -m scripts.embed_corpus --workers 4      # resumable
-uv run python -m scripts.embed_corpus --assemble
-```
-
-The embedding job checkpoints every 4,096 docs (`artifacts/embed_work/chunk_*.npy`) and logs to `artifacts/embed_work/progress.log`. Docs longer than the embedder's 2048-token context are listed in `truncated.tsv` (13,334 in the full build). Requests that fail go to `failures.jsonl`, and those docs are left out of the index (0 in the full build).
-
-### Using the prebuilt sample natively
-
-To skip the 4-5 h build, download the 200k-document archive from the [v1.0 release](https://github.com/carwilki/CS410_Project/releases/tag/v1.0) and extract it in the project root. It holds `artifacts/corpus.parquet`, `indexes/bm25/`, `indexes/faiss_nomic768/` and `sample_manifest.json`. You still need the nomic-embed-text-v1.5 embedder and a generator in your provider. The sample was cut from the full build with `uv run python -m scripts.make_sample --n 200000 --seed 410`.
-
-### Evaluation scripts
-
-The batch evaluation (`scripts/run_pool.py`, `judge.py`, `human_sample.py`, `grade_sample.py`, `kappa.py`, `metrics.py`, `tune_alpha.py`) is documented, with the exact commands to reproduce every number, in [`eval/RESULTS.md`](eval/RESULTS.md#reproduce). `metrics.py` and the `sweep`/`evaluate` steps of `tune_alpha.py` need no model and run from the committed files in `eval/`.
-
----
-
-## 6. Tests, configuration and repo layout
+## 5. Tests, configuration and repo layout
 
 ### Tests
 
@@ -389,11 +329,11 @@ uv run pytest -q
 
 ### Configuration
 
-All URLs, model ids, N, top-n, fusion weight, pool depth and thresholds are in [`config.yaml`](config.yaml). Each value is commented with the DECISIONS id that justifies it. Main sections:
+All URLs, model ids, N, top-n, fusion weight, pool depth and thresholds are in [`config.yaml`](config.yaml). Each value is commented with the DECISIONS id that justifies it. In Docker, the `CFPB_*` environment variables in [Optional profiles and overrides](#optional-profiles-and-overrides) override these values. Main sections:
 
 | Section | Key settings |
 |---|---|
-| `provider` | `base_url`, `api_key_env`, `timeout_s`, `chat_extra` |
+| `provider` | `name`, `base_url`, `api_key_env`, `timeout_s`, `chat_extra`, `presets` (the `ollama` preset is what Docker uses) |
 | `models` | `generator`, `embedder`, `judge` |
 | `embedding` | `dim: 768`, `query_prefix`, `document_prefix`, `context_tokens`, `index_instances`, `batch_size` |
 | `hyde` | `n_docs: 5`, `temperature: 0.7`, `top_p`, `max_tokens: 512`, `stop` |
@@ -423,7 +363,7 @@ data/ artifacts/ indexes/ hyde_logs/ admin/   generated or downloaded; not in gi
 
 ## References
 
-Inline citations above link to these sources. The verified bibliography, with BibTeX keys, is in [`docs/REFERENCES.md`](docs/REFERENCES.md) and `paper/refs.bib`.
+Inline citations above link to these sources (the Appendix cites its model-server sources inline). The verified bibliography, with BibTeX keys, is in [`docs/REFERENCES.md`](docs/REFERENCES.md) and `paper/refs.bib`.
 
 **Retrieval methods and toolkits**
 - Gao, L., Ma, X., Lin, J., Callan, J. 2023. Precise Zero-Shot Dense Retrieval without Relevance Labels. ACL 2023, pp. 1762–1777. https://aclanthology.org/2023.acl-long.99/
@@ -454,15 +394,96 @@ Inline citations above link to these sources. The verified bibliography, with Bi
 - texttron. HyDE code (commit a2fd873). https://github.com/texttron/hyde
 
 **Data, models and software** (accessed 2026-12-06)
-- Consumer Financial Protection Bureau. Consumer Complaint Database. https://www.consumerfinance.gov/data-research/consumer-complaints/
+- Consumer Financial Protection Bureau. Consumer Complaint Database. https://www.consumerfinance.gov/data-research/consumer-complaints/ ; complaint data API: https://cfpb.github.io/api/ccdb/api.html
 - Google. Gemma 4 Model Card. https://gemma.ai/models/gemma-4/model-card/ ; google/gemma-4-E4B-it: https://huggingface.co/google/gemma-4-E4B-it ; google/gemma-4-26B-A4B-it: https://huggingface.co/google/gemma-4-26B-A4B-it
 - Google. Gemma Prompt Formatting and Control Tokens. https://gemma.ai/get-started/prompt-formatting/
 - Nomic AI. nomic-ai/nomic-embed-text-v1.5 (model card). https://huggingface.co/nomic-ai/nomic-embed-text-v1.5
-- Element Labs. LM Studio. https://lmstudio.ai/ ; OpenAI-compatible chat: https://lmstudio.ai/docs/developer/openai-compat/chat-completions ; embeddings: https://lmstudio.ai/docs/developer/openai-compat/embeddings
 - Ollama. https://ollama.com/ ; OpenAI compatibility: https://docs.ollama.com/api/openai-compatibility
 - Textualize. Textual. https://textual.textualize.io/ ; textual-serve: https://github.com/Textualize/textual-serve
-- Docker Inc. Docker Compose. https://docs.docker.com/compose/
+- Docker Inc. Docker Compose. https://docs.docker.com/compose/ ; profiles: https://docs.docker.com/compose/how-tos/profiles/ ; Docker Desktop: https://www.docker.com/products/docker-desktop/
 - Apache Software Foundation. Apache Lucene. https://lucene.apache.org/
+- Astral. uv. https://docs.astral.sh/uv/
+- This project's prebuilt 200k index (release v1.0). https://github.com/carwilki/CS410_Project/releases/tag/v1.0
+
+## Appendix: full-scale native build (developer, optional)
+
+Evaluators do not need this section; the Docker stack above is the deployed version. This is how the full 3,851,415-narrative index used for the paper was built on a GPU workstation, with LM Studio ([LM Studio](https://lmstudio.ai/); [chat API](https://lmstudio.ai/docs/developer/openai-compat/chat-completions), [embeddings API](https://lmstudio.ai/docs/developer/openai-compat/embeddings); accessed 2026-12-06) as the model server. Because the app only needs an OpenAI-compatible server, the Docker `hostgpu` profile is the bridge between the two setups: it runs the same container against a GPU server on the host (`docker compose --profile hostgpu up`; details in [`docs/DEPLOY.md`](docs/DEPLOY.md)).
+
+### Get the data
+
+The Docker path needs no data download. The native full build needs CFPB export files that include the `Consumer complaint narrative` column. This build used the 21 `CCDB_Export_*.zip` files (one 16-column CSV each, complaints from December 2011 through 21 August 2026) from the [Consumer Complaint Database](https://www.consumerfinance.gov/data-research/consumer-complaints/). Put them in `data/`; `scripts/build_corpus.py` reads every zip there and indexes only complaints with a narrative.
+
+The single-file download linked on that page ("Download all complaint data", `complaints.csv.zip`) does **not** work: its CSV has 15 columns and no narrative column, and the [complaint API](https://cfpb.github.io/api/ccdb/api.html) also returned no narrative field (both checked 2026-12-06; the header check is DECISIONS DP4). `build_corpus.py` stops with a message if the narrative column is missing. To run natively without the full data, `uv run python main.py bootstrap --fetch` installs the same prebuilt 200k index that Docker uses.
+
+### Requirements
+
+| Requirement | Version used | Notes |
+|---|---|---|
+| Python | 3.12 | via [uv](https://docs.astral.sh/uv/) |
+| Java (JDK) | 21 | required by Pyserini 2.4.0 (`java -version`) |
+| Model server | LM Studio, server on `http://localhost:1234` | any OpenAI-compatible server works |
+| RAM | 64 GB used | Faiss index about 11 GiB + metadata about 4 GB |
+| Disk | about 35 GB | corpus, BM25, embedding chunks, Faiss |
+
+### Model server configuration
+
+Without `CFPB_*` environment variables, `config.yaml` uses its top-level provider and models, which are the LM Studio ids used for the paper:
+
+```yaml
+provider:
+  name: lmstudio                 # turns on `lms load` for extra embedder instances during indexing
+  base_url: http://localhost:1234/v1
+  api_key_env: null              # env var with a bearer token, if the server needs one
+  chat_extra: {reasoning_effort: "none"}   # turns off Gemma thinking (DECISIONS R5)
+models:                          # ids exactly as the server lists them at GET /models
+  generator: google/gemma-4-e4b
+  embedder: text-embedding-nomic-embed-text-v1.5
+  judge: google/gemma-4-26b-a4b
+```
+
+Models: `google/gemma-4-e4b` ([model card](https://huggingface.co/google/gemma-4-E4B-it)) generates the hypothetical documents; `text-embedding-nomic-embed-text-v1.5` (Q4_K_M, context 2048) is the embedder; `google/gemma-4-26b-a4b` ([model card](https://huggingface.co/google/gemma-4-26B-A4B-it)) is the `:judge` model. `reasoning_effort: "none"` follows [Gemma prompt formatting](https://gemma.ai/get-started/prompt-formatting/); remove it for servers that reject unknown fields. Docker's `nomic-embed-v1.5-q4` is the same GGUF, so both are accepted for the index (`models.embedder_aliases`, DECISIONS DP1). To re-embed with another embedder, delete `artifacts/embed_work` and `indexes/faiss_nomic768`, then rerun bootstrap.
+
+### Setup and bootstrap
+
+```bash
+uv sync
+# put the CCDB_Export_*.zip files in ./data
+uv run python main.py bootstrap --check   # preflight: data, Java, provider, models; lists missing steps
+uv run python main.py bootstrap           # builds whatever is missing (about 4-5 h for the full data)
+uv run python main.py                     # run the TUI in the terminal
+```
+
+You can also run `:bootstrap` inside the TUI. The status bar shows each step's progress, and the full output goes to the log panel (Ctrl+G). The steps are:
+
+1. **Preflight:** checks for data zips, JDK 21+, a reachable provider, and that the configured models are listed at `GET /models`.
+2. **Corpus:** narratives and metadata go to `artifacts/corpus.parquet` and a Pyserini JsonCollection (`scripts/build_corpus.py`, about 2 min). The nomic tokenizer is downloaded from the Hugging Face hub for token counts.
+3. **BM25:** a Lucene index ([Apache Lucene](https://lucene.apache.org/)) in `indexes/bm25` (`pyserini.index.lucene`, all cores, about 30 s).
+4. **Embeddings:** `scripts/embed_corpus.py` writes checkpoints every 4,096 docs and can be resumed. With LM Studio, the extra embedder instances in `embedding.index_instances` are loaded via `lms load` for throughput.
+5. **Faiss:** `indexes/faiss_nomic768/{index,docid}`.
+
+Each step is verified (row counts, Lucene doc count, chunk count, vector count) before it is marked done in `artifacts/bootstrap_state.json`. Rerunning skips finished steps and resumes embedding. New or changed zips in `data/` invalidate all steps. Outputs from an earlier manual build are verified and reused. Stop with Ctrl+C (or `:bootstrap stop`) at any point. The full index loads in the TUI in about 17 s.
+
+### Manual build steps (what bootstrap runs)
+
+```bash
+uv run python -m scripts.build_corpus
+uv run python -m pyserini.index.lucene --collection JsonCollection \
+  --input artifacts/json_collection --index indexes/bm25 \
+  --generator DefaultLuceneDocumentGenerator --threads 16
+for i in 2 3 4; do lms load text-embedding-nomic-embed-text-v1.5 --identifier nomic-$i -c 2048 --gpu max -y; done
+uv run python -m scripts.embed_corpus --workers 4      # resumable
+uv run python -m scripts.embed_corpus --assemble
+```
+
+The embedding job checkpoints every 4,096 docs (`artifacts/embed_work/chunk_*.npy`) and logs to `artifacts/embed_work/progress.log`. Docs longer than the embedder's 2048-token context are listed in `truncated.tsv` (13,334 in the full build). Requests that fail go to `failures.jsonl`, and those docs are left out of the index (0 in the full build).
+
+The 200k Docker sample was cut from the full build without re-embedding: `uv run python -m scripts.make_sample --n 200000 --seed 410`, released as the [v1.0 asset](https://github.com/carwilki/CS410_Project/releases/tag/v1.0) (`artifacts/corpus.parquet`, `indexes/bm25/`, `indexes/faiss_nomic768/`, `sample_manifest.json`).
+
+### Evaluation scripts
+
+The batch evaluation (`scripts/run_pool.py`, `judge.py`, `human_sample.py`, `grade_sample.py`, `kappa.py`, `metrics.py`, `tune_alpha.py`) is documented, with the exact commands to reproduce every number, in [`eval/RESULTS.md`](eval/RESULTS.md#reproduce). `metrics.py` and the `sweep`/`evaluate` steps of `tune_alpha.py` need no model and run from the committed files in `eval/`.
+
+---
 
 ## License
 
