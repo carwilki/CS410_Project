@@ -50,7 +50,7 @@ class Retriever:
         """Pay first-query costs up front: metadata parquet + docid hash table (~5 s, holds the GIL),
         first Faiss scan, first Lucene query."""
         say = on_stage or (lambda _: None)
-        say("Loading complaint metadata (3.85M narratives)")
+        say(f"Loading complaint metadata ({self.dense.num_docs:,} narratives)")
         self.meta.index.get_loc(self.meta.index[0])  # builds the docid hash table
         say("Warming dense index")
         self.dense.search(np.zeros((1, self.cfg.embedding.dim), dtype="float32"), 10)
