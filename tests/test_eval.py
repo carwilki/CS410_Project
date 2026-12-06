@@ -26,8 +26,8 @@ def test_run_and_qrels_roundtrip(tmp_path):
 
 def test_read_queries(tmp_path):
     p = tmp_path / "q.tsv"
-    p.write_text("# header\nq1\tlate fee on card\n\nq2\tdebt\tcollector\n")
-    assert trec.read_queries(p) == [("q1", "late fee on card"), ("q2", "debt\tcollector")]
+    p.write_text("# header\nqid\tquery\tproduct\nq1\tlate fee on card\n\nq2\tdebt\tDebt collection\n")
+    assert trec.read_queries(p) == [("q1", "late fee on card"), ("q2", "debt")]  # label cols dropped
     p.write_text("q1\ta\nq1\tb\n")
     with pytest.raises(ValueError):
         trec.read_queries(p)

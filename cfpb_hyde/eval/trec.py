@@ -4,12 +4,15 @@ from pathlib import Path
 
 
 def read_queries(p: Path) -> list[tuple[str, str]]:
-    """qid<TAB>query per line; blank lines and lines starting with '#' skipped."""
+    """qid<TAB>query[<TAB>extra cols...] per line; extra columns (e.g. target labels) are ignored so they
+    never leak into the query text. Blank lines, '#' lines and a 'qid' header row are skipped."""
     out = []
     for line in Path(p).read_text(encoding="utf-8").splitlines():
         if not line.strip() or line.startswith("#"):
             continue
-        qid, q = line.split("\t", 1)
+        qid, q = line.split("\t")[:2]
+        if qid.strip() == "qid":
+            continue
         out.append((qid.strip(), q.strip()))
     if len({q for q, _ in out}) != len(out):
         raise ValueError("duplicate qids in queries file")

@@ -46,6 +46,8 @@ def main():
     ap.add_argument("--limit", type=int, default=None, help="judge at most N new pairs this run")
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--workers", type=int, default=4, help="concurrent judge requests (LM Studio parallel slots)")
+    ap.add_argument("--prompt", choices=sorted(umbrela.PROMPTS), default=None, help="override eval.judge_prompt")
+    ap.add_argument("--reasoning", choices=["on", "off"], default=None, help="override eval.judge_reasoning")
     a = ap.parse_args()
     cfg = load()
 
@@ -58,6 +60,8 @@ def main():
         print("reasoning OFF" if ok else "REASONING PRESENT")
         return
 
+    prompt, reasoning = umbrela.variant(cfg, a.prompt, None if a.reasoning is None else a.reasoning == "on")
+    print(f"judge variant: prompt={prompt} reasoning={'on' if reasoning else 'off'}", flush=True)
     queries = dict(read_queries(a.queries))
     pairs = judging_order(read_pool(a.pool), cfg.eval.seed)
     jpath = a.out / "judgments.jsonl"
@@ -70,7 +74,7 @@ def main():
 
     def one(pair):
         qid, d = pair
-        r = umbrela.judge(queries[qid], texts[d], cfg)
+        r = umbrela.judge(queries[qid], texts[d], cfg, prompt=prompt, reasoning=reasoning)
         r.update(qid=qid, docid=d, timestamp=datetime.now(timezone.utc).isoformat())
         with lock:
             f.write(json.dumps(r) + "\n")
@@ -83,6 +87,18 @@ def main():
     # Pairs are submitted in the shuffled order; with workers > 1 completion order may interleave.
     with open(jpath, "a") as f, ThreadPoolExecutor(a.workers) as ex:
         list(ex.map(one, todo))
+
+    # DECISIONS V11: parallel slots share the loaded context, so "Context size has been exceeded" can outlast the
+    # retries under load. Rejudge those pairs one at a time (this also repairs earlier runs). Later records
+    # replace earlier ones in load_judgments.
+    ctx = [p for p in pairs if p in done and "Context size has been exceeded" in (done[p].get("error") or "")]
+    if ctx:
+        print(f"rejudging {len(ctx)} context-overflow pairs serially", flush=True)
+        texts.update(load_narratives(sorted({d for _, d in ctx} - texts.keys())))
+        todo, n[0] = ctx, 0
+        with open(jpath, "a") as f:
+            for p in ctx:
+                one(p)
 
     judged = {k: v for k, v in done.items() if k in set(pairs)}
     write_qrels(a.out / "qrels.txt", {k: v["grade"] for k, v in judged.items()})
